@@ -376,7 +376,9 @@ export const StudentSevenCastlesTasksPage: React.FC<
       message:
         style === 'castle_towers'
           ? 'جاري تجهيز ملف الأبراج (PDF)...'
-          : 'جاري تجهيز الجدول العادي (PDF)...',
+          : style === 'standard_booklet'
+            ? 'جاري تجهيز كتيب الخطة للطباعة على وجهين (PDF)...'
+            : 'جاري تجهيز الجدول العادي (PDF)...',
       step: 0,
       total: 1,
     });
@@ -405,7 +407,9 @@ export const StudentSevenCastlesTasksPage: React.FC<
         message:
           style === 'castle_towers'
             ? 'تم تحميل خطة الأبراج (PDF) بنجاح'
-            : 'تم تحميل الجدول العادي للخطة (PDF) بنجاح',
+            : style === 'standard_booklet'
+              ? 'تم تحميل كتيب الخطة للطباعة على وجهين (PDF) بنجاح'
+              : 'تم تحميل الجدول العادي للخطة (PDF) بنجاح',
       });
       setTimeout(() => setPdfExportFeedback(null), 4000);
     } catch (err) {
@@ -1080,8 +1084,8 @@ export const StudentSevenCastlesTasksPage: React.FC<
           </div>
         </div>
 
-        {/* Export Plan PDF Actions (Standard & Castle Towers) */}
-        <div className="pt-2.5 border-t border-white/15 grid grid-cols-2 gap-2">
+        {/* Export Plan PDF Actions (Standard, Booklet & Castle Towers) */}
+        <div className="pt-2.5 border-t border-white/15 grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
             disabled={!!pdfExportState}
@@ -1094,6 +1098,20 @@ export const StudentSevenCastlesTasksPage: React.FC<
               <FileText className="w-3.5 h-3.5 text-[#F7E7A9] shrink-0" />
             )}
             <span className="leading-tight text-center">تصدير PDF (العادي)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!!pdfExportState}
+            onClick={() => handleExportPlanPdf('standard_booklet')}
+            className="min-h-[40px] px-2 sm:px-3 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-50 border border-emerald-300/35 text-white text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+          >
+            {pdfExportState?.style === 'standard_booklet' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F7E7A9] shrink-0" />
+            ) : (
+              <BookOpen className="w-3.5 h-3.5 text-[#F7E7A9] shrink-0" />
+            )}
+            <span className="leading-tight text-center">تصدير PDF (كتيب - وجهين)</span>
           </button>
 
           <button

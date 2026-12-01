@@ -52,7 +52,7 @@ export interface SevenCastlesSharedSettings {
   startDate: string; // 'YYYY-MM-DD'
   dailyFixationRepetitions: number; // تكرار التثبيت للحفظ الجديد (اليوم 1، 2، 4، 5)
   weeklyReviewRepetitions: number; // تكرار التثبيت والمراجعة في اليوم 3 و 6
-  pdfStyle: SevenCastlesPdfStyle; // 'castle_towers' | 'standard'
+  pdfStyle: SevenCastlesPdfStyle; // 'standard' | 'standard_booklet' | 'castle_towers'
 }
 
 /**
@@ -136,23 +136,11 @@ export const SevenCastlesSharedSettingsBar: React.FC<SharedSettingsBarProps> = (
         </div>
 
         {/* PDF Style Switcher */}
-        <div className="flex items-center gap-1.5 bg-gray-50 dark:bg-white/5 p-1 rounded-xl border border-gray-200/70 dark:border-white/10">
-          <button
-            type="button"
-            onClick={() => onChange({ ...settings, pdfStyle: 'castle_towers' })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              settings.pdfStyle === 'castle_towers'
-                ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>ملف الأبراج (أفقي)</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5 bg-gray-50 dark:bg-white/5 p-1 rounded-xl border border-gray-200/70 dark:border-white/10">
           <button
             type="button"
             onClick={() => onChange({ ...settings, pdfStyle: 'standard' })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               settings.pdfStyle === 'standard'
                 ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
@@ -161,8 +149,41 @@ export const SevenCastlesSharedSettingsBar: React.FC<SharedSettingsBarProps> = (
             <FileText className="w-3.5 h-3.5" />
             <span>الجدول العادي (عمودي)</span>
           </button>
+          <button
+            type="button"
+            onClick={() => onChange({ ...settings, pdfStyle: 'standard_booklet' })}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              settings.pdfStyle === 'standard_booklet'
+                ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>الجدول العادي (كتيب - وجهين)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ ...settings, pdfStyle: 'castle_towers' })}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              settings.pdfStyle === 'castle_towers'
+                ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>ملف الأبراج (أفقي)</span>
+          </button>
         </div>
       </div>
+
+      {settings.pdfStyle === 'standard_booklet' && (
+        <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/40 flex items-start gap-2.5 text-right">
+          <BookOpen className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] sm:text-xs font-bold text-emerald-900 dark:text-emerald-200 leading-relaxed">
+            وضع الكتيب العربي (للطباعة على وجهين): كل ورقة A4 تحتوي على ٤ صفحات مرتبة تلقائياً من اليمين إلى اليسار؛ اطبع الملف مباشرة على وجهين (قلب على الحافة القصيرة) ثم اطوِ الأوراق ودبّسها من الوسط.
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Start Weekday (Before Date) */}
@@ -390,16 +411,6 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
 
   const dailyAmountOptions = [
     {
-      id: DailyAmount.JUZ_PER_PLAN,
-      label: 'جزء لكل خطة (مقسم بالسور - للأجزاء ٢٨، ٢٩، ٣٠)',
-      desc:
-        config.juzNumber === 28
-          ? 'يتم حفظ سورة كاملة كل أسبوع (٤ أيام حفظ) عبر ٦ قلاع خلال ٩ أسابيع'
-          : config.juzNumber === 30
-            ? 'يتم تقسيم سور جزء عمّ على ٤ أيام حفظ أسبوعياً عبر ٦ قلاع خلال ٩ أسابيع'
-            : 'يتم حفظ سورة كاملة كل أسبوع (٤ أيام حفظ) عبر ٧ قلاع خلال ١١ أسبوعاً',
-    },
-    {
       id: DailyAmount.QUARTER_PAGE,
       label: 'ربع صفحة',
       desc: 'يستغرق الجزء حوالي 20 أسبوعاً',
@@ -420,24 +431,14 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
       desc: 'يستغرق الجزء حوالي 3 أسابيع',
     },
     {
-      id: DailyAmount.QUARTER_HIZB,
-      label: 'ربع حزب',
-      desc: 'يستغرق الجزء حوالي أسبوعين ونصف',
-    },
-    {
-      id: DailyAmount.THREE_PAGES,
-      label: '3 صفحات',
-      desc: 'يستغرق الجزء حوالي أسبوعين',
-    },
-    {
-      id: DailyAmount.FOUR_PAGES,
-      label: '4 صفحات',
-      desc: 'يستغرق الجزء حوالي أسبوع وربع',
-    },
-    {
-      id: DailyAmount.FIVE_PAGES,
-      label: '5 صفحات',
-      desc: 'يستغرق الجزء أسبوعاً واحداً',
+      id: DailyAmount.JUZ_PER_PLAN,
+      label: 'جزء لكل خطة (مقسم بالسور - للأجزاء ٢٨، ٢٩، ٣٠)',
+      desc:
+        config.juzNumber === 28
+          ? 'يتم حفظ سورة كاملة كل أسبوع (٤ أيام حفظ) عبر ٦ قلاع خلال ٩ أسابيع'
+          : config.juzNumber === 30
+            ? 'يتم تقسيم سور جزء عمّ على ٤ أيام حفظ أسبوعياً عبر ٦ قلاع خلال ٩ أسابيع'
+            : 'يتم حفظ سورة كاملة كل أسبوع (٤ أيام حفظ) عبر ٧ قلاع خلال ١١ أسبوعاً',
     },
   ];
 
@@ -447,13 +448,25 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
 
   const handleJuzSelect = (juzNum: number) => {
     const range = JUZ_PAGES[juzNum];
+    const isJuz29Or30 = juzNum === 29 || juzNum === 30;
+    const nextDescending = isJuz29Or30 ? true : false;
+    const nextDailyAmount = isJuz29Or30
+      ? DailyAmount.JUZ_PER_PLAN
+      : config.dailyAmount === DailyAmount.JUZ_PER_PLAN && juzNum < 28
+        ? DailyAmount.QUARTER_PAGE
+        : config.dailyAmount;
+    const nextStartMode: 'juz' | 'page' =
+      nextDailyAmount === DailyAmount.JUZ_PER_PLAN ? 'juz' : config.sevenCastlesStartMode;
     const nextStartPage = range
-      ? config.isSevenCastlesDescending
+      ? nextDescending
         ? range.end
         : range.start
       : config.startPage;
     onChange({
       ...config,
+      dailyAmount: nextDailyAmount,
+      sevenCastlesStartMode: nextStartMode,
+      isSevenCastlesDescending: nextDescending,
       juzNumber: juzNum,
       startPage: nextStartPage,
     });
@@ -510,17 +523,28 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
                 ? 29
                 : config.juzNumber;
             const range = JUZ_PAGES[nextJuz];
+            const isNextJuz29Or30 = nextJuz === 29 || nextJuz === 30;
+            const nextDescending =
+              val === DailyAmount.JUZ_PER_PLAN
+                ? isNextJuz29Or30
+                : config.dailyAmount === DailyAmount.JUZ_PER_PLAN && !isNextJuz29Or30
+                  ? false
+                  : config.isSevenCastlesDescending;
+            const nextStartMode: 'juz' | 'page' =
+              val === DailyAmount.JUZ_PER_PLAN
+                ? 'juz'
+                : config.dailyAmount === DailyAmount.JUZ_PER_PLAN && !isNextJuz29Or30
+                  ? 'page'
+                  : config.sevenCastlesStartMode;
             onChange({
               ...config,
               dailyAmount: val,
-              sevenCastlesStartMode:
-                val === DailyAmount.JUZ_PER_PLAN
-                  ? 'juz'
-                  : config.sevenCastlesStartMode,
+              sevenCastlesStartMode: nextStartMode,
+              isSevenCastlesDescending: nextDescending,
               juzNumber: nextJuz,
               startPage:
                 val === DailyAmount.JUZ_PER_PLAN && range
-                  ? config.isSevenCastlesDescending
+                  ? nextDescending
                     ? range.end
                     : range.start
                   : config.startPage,

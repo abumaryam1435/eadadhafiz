@@ -1,6 +1,6 @@
 import React, { useState, useContext, useMemo, useEffect, useRef, useCallback } from 'react';
 import { AppContext } from '../App';
-import { Student, Evaluation, AttendanceStatus, UserRole } from '../types';
+import { Student, Evaluation, AttendanceStatus, UserRole, TestPassageGrade } from '../types';
 import { isSmartMatch } from '../utils/searchUtils';
 import { StudentProgressInfo } from './StudentProgressInfo';
 import MushafReaderModal from './MushafReaderModal';
@@ -8,21 +8,61 @@ import { surahNames, surahPagesMap } from '../utils/quranData';
 import { getMemorizedPagesData, getStudentTestPassagesInfo, calculateStudentLevel, normalizeStudentLevel } from '../utils/pageUtils';
 import { toArabicDigits, parseSafeNumber, safeInputNumber } from '../utils/juzUtils';
 import { preloadMushafPages } from '../utils/mushafPreload';
-import { generateSuggestedTestPassages, generateSingleReplacementPassage, SuggestedTestPassage, formatPassageDescription } from '../utils/testPassageGenerator';
+import { generateSuggestedTestPassages, SuggestedTestPassage, formatPassageDescription } from '../utils/testPassageGenerator';
 import { registerBackHandler } from '../utils/navigationHistory';
 import { isTeacherFromOutside, isStudentFromOutside } from '../utils/categoryUtils';
 import { compareStudentsByNumber } from '../utils/reportSortUtils';
 import { 
   BookOpen, 
-  CheckCircle2, 
   Check, 
-  Circle, 
   Shuffle, 
   Sparkles, 
   ArrowLeft, 
   Target,
-  RotateCw
+  Ban,
+  Lock
 } from 'lucide-react';
+
+const roundTestScore = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+const formatTestScoreAr = (value: number): string =>
+  toArabicDigits(roundTestScore(value));
+
+const computePassageRawScore = (
+  grade: Pick<TestPassageGrade, 'fath' | 'tashkeel' | 'tajweed' | 'notMemorized'>,
+  passageMax: number,
+  fathDed: number,
+  tashkeelDed: number,
+  tajweedDed: number
+): number => {
+  if (grade.notMemorized) return 0;
+  const deduction =
+    (grade.fath || 0) * fathDed +
+    (grade.tashkeel || 0) * tashkeelDed +
+    (grade.tajweed || 0) * tajweedDed;
+  return Math.max(0, passageMax - deduction);
+};
+
+const createInitialPassageGrades = (
+  count: number,
+  passageMax: number
+): Record<number, TestPassageGrade> => {
+  const map: Record<number, TestPassageGrade> = {};
+  for (let i = 1; i <= count; i++) {
+    map[i] = {
+      passageNumber: i,
+      fath: 0,
+      tashkeel: 0,
+      tajweed: 0,
+      notMemorized: false,
+      completed: false,
+      score: roundTestScore(passageMax),
+      maxScore: roundTestScore(passageMax),
+    };
+  }
+  return map;
+};
 
 interface TestEvaluationFormProps {
   teacherId: number;
@@ -80,10 +120,10 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
     }
   }, [currentStep, selectedWeek, context?.setTeacherSessionState]);
 
-  const [testFath, setTestFath] = useState(0);
-  const [testTashkeel, setTestTashkeel] = useState(0);
-  const [testTajweed, setTestTajweed] = useState(0);
-  const [testPassageChanges, setTestPassageChanges] = useState(0);
+  const [passageGrades, setPassageGrades] = useState<Record<number, TestPassageGrade>>({});
+  const [activePassageNumber, setActivePassageNumber] = useState<number>(1);
+  const [passageNotice, setPassageNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const [notes, setNotes] = useState('');
 
   const [studentSearch, setStudentSearch] = useState('');
@@ -93,7 +133,6 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
   const [selectedSurahs, setSelectedSurahs] = useState<string[]>([]);
   const [isSurahsModified, setIsSurahsModified] = useState(false);
   const [isMushafOpen, setIsMushafOpen] = useState(false);
-  const [completedPassages, setCompletedPassages] = useState<number[]>([]);
 
   // Suggested Test Passages Feature State (الافتراضي عدم التفعيل حسب الرغبة)
   const [isSuggestedPassagesEnabled, setIsSuggestedPassagesEnabled] = useState<boolean>(false);
@@ -105,11 +144,290 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
     return getStudentTestPassagesInfo(activeStudent, evaluations);
   }, [activeStudent, evaluations]);
 
-  const togglePassage = (num: number) => {
-    setCompletedPassages(prev =>
-      prev.includes(num) ? prev.filter(p => p !== num) : [...prev, num]
-    );
-  };
+  const totalTestMaxScore = testScore ?? 20;
+  const requiredPassages = activeStudentPassagesInfo?.requiredPassages ?? 3;
+  const passageMaxScore = totalTestMaxScore / Math.max(1, requiredPassages);
+  const fathDeduction = testDeductions?.fath ?? 1;
+  const tashkeelDeduction = testDeductions?.tashkeel ?? 1;
+  const tajweedDeduction = testDeductions?.tajweed ?? 0.5;
+
+  const showPassageNotice = useCallback((message: string) => {
+    setPassageNotice(message);
+    if (noticeTimerRef.current) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setPassageNotice(null);
+      noticeTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const getPassageGrade = useCallback(
+    (pNum: number): TestPassageGrade => {
+      const existing = passageGrades[pNum];
+      if (existing) return existing;
+      return {
+        passageNumber: pNum,
+        fath: 0,
+        tashkeel: 0,
+        tajweed: 0,
+        notMemorized: false,
+        completed: false,
+        score: roundTestScore(passageMaxScore),
+        maxScore: roundTestScore(passageMaxScore),
+      };
+    },
+    [passageGrades, passageMaxScore]
+  );
+
+  const completedPassages = useMemo(() => {
+    const list: number[] = [];
+    for (let i = 1; i <= requiredPassages; i++) {
+      if (passageGrades[i]?.completed) {
+        list.push(i);
+      }
+    }
+    return list;
+  }, [passageGrades, requiredPassages]);
+
+  const allPassagesCompleted =
+    requiredPassages > 0 && completedPassages.length === requiredPassages;
+
+  const isPassageUnlocked = useCallback(
+    (pNum: number): boolean => {
+      if (pNum <= 1) return true;
+      for (let prev = 1; prev < pNum; prev++) {
+        if (!passageGrades[prev]?.completed) return false;
+      }
+      return true;
+    },
+    [passageGrades]
+  );
+
+  const passageScoresMap = useMemo(() => {
+    const map: Record<number, number> = {};
+    for (let i = 1; i <= requiredPassages; i++) {
+      const g = getPassageGrade(i);
+      map[i] = computePassageRawScore(
+        g,
+        passageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+    }
+    return map;
+  }, [requiredPassages, getPassageGrade, passageMaxScore, fathDeduction, tashkeelDeduction, tajweedDeduction]);
+
+  const { totalFath, totalTashkeel, totalTajweed, totalNotMemorizedCount, currentScore } = useMemo(() => {
+    let f = 0;
+    let ts = 0;
+    let tj = 0;
+    let nm = 0;
+    let rawSum = 0;
+    for (let i = 1; i <= requiredPassages; i++) {
+      const g = getPassageGrade(i);
+      f += g.fath || 0;
+      ts += g.tashkeel || 0;
+      tj += g.tajweed || 0;
+      if (g.notMemorized) nm += 1;
+      rawSum += passageScoresMap[i] ?? passageMaxScore;
+    }
+    return {
+      totalFath: f,
+      totalTashkeel: ts,
+      totalTajweed: tj,
+      totalNotMemorizedCount: nm,
+      currentScore: Math.max(0, roundTestScore(rawSum)),
+    };
+  }, [requiredPassages, getPassageGrade, passageScoresMap, passageMaxScore]);
+
+  const activeGrade = getPassageGrade(activePassageNumber);
+  const activePassageRawScore = passageScoresMap[activePassageNumber] ?? passageMaxScore;
+  const activePassageScore = roundTestScore(activePassageRawScore);
+  const activePassageExhausted = activeGrade.notMemorized || activePassageRawScore <= 1e-9;
+
+  const syncPassageSelection = useCallback(
+    (targetNum: number) => {
+      const clamped = Math.max(1, Math.min(requiredPassages, targetNum));
+      setActivePassageNumber(clamped);
+      if (isSuggestedPassagesEnabled && suggestedPassages.length > 0 && isMushafOpen) {
+        const nextObj = suggestedPassages.find((p) => p.passageNumber === clamped) || null;
+        if (nextObj) {
+          setActivePassageForMushaf(nextObj);
+        }
+      }
+    },
+    [requiredPassages, isSuggestedPassagesEnabled, suggestedPassages, isMushafOpen]
+  );
+
+  const handleSelectPassageNumber = useCallback(
+    (pNum: number) => {
+      if (!isPassageUnlocked(pNum)) return;
+      syncPassageSelection(pNum);
+    },
+    [isPassageUnlocked, syncPassageSelection]
+  );
+
+  const togglePassage = useCallback(
+    (num: number) => {
+      if (!isPassageUnlocked(num)) return;
+      const cur = getPassageGrade(num);
+      const willComplete = !cur.completed;
+      setPassageGrades((prev) => ({
+        ...prev,
+        [num]: {
+          ...cur,
+          completed: willComplete,
+          notMemorized: willComplete ? cur.notMemorized : false,
+        },
+      }));
+      if (willComplete) {
+        if (num < requiredPassages) {
+          syncPassageSelection(num + 1);
+          showPassageNotice(
+            `تم اعتماد المقطع ${toArabicDigits(num)} ✅ — الانتقال للمقطع ${toArabicDigits(num + 1)}`
+          );
+        } else {
+          showPassageNotice('تم تقييم جميع المقاطع ✅ يمكنك الآن حفظ النتيجة');
+        }
+      } else {
+        syncPassageSelection(num);
+      }
+    },
+    [isPassageUnlocked, getPassageGrade, requiredPassages, syncPassageSelection, showPassageNotice]
+  );
+
+  const handleTogglePassageNotMemorized = useCallback(
+    (num: number) => {
+      if (!isPassageUnlocked(num)) return;
+      const cur = getPassageGrade(num);
+      const nextNotMem = !cur.notMemorized;
+      setPassageGrades((prev) => ({
+        ...prev,
+        [num]: {
+          ...cur,
+          fath: nextNotMem ? 0 : cur.fath,
+          tashkeel: nextNotMem ? 0 : cur.tashkeel,
+          tajweed: nextNotMem ? 0 : cur.tajweed,
+          notMemorized: nextNotMem,
+          completed: nextNotMem ? true : false,
+          score: nextNotMem ? 0 : roundTestScore(passageMaxScore),
+          maxScore: roundTestScore(passageMaxScore),
+        },
+      }));
+      if (nextNotMem) {
+        if (num < requiredPassages) {
+          syncPassageSelection(num + 1);
+          showPassageNotice(
+            `المقطع ${toArabicDigits(num)}: غير حافظ (-${formatTestScoreAr(passageMaxScore)}) — الانتقال للمقطع ${toArabicDigits(num + 1)}`
+          );
+        } else {
+          showPassageNotice(
+            `المقطع ${toArabicDigits(num)}: غير حافظ (-${formatTestScoreAr(passageMaxScore)}) — اكتمل تقييم جميع المقاطع ✓`
+          );
+        }
+      } else {
+        syncPassageSelection(num);
+      }
+    },
+    [isPassageUnlocked, getPassageGrade, passageMaxScore, requiredPassages, syncPassageSelection, showPassageNotice]
+  );
+
+  const updateActivePassageError = useCallback(
+    (field: 'fath' | 'tashkeel' | 'tajweed', valOrUpdater: number | ((prev: number) => number)) => {
+      const pNum = activePassageNumber;
+      const cur = getPassageGrade(pNum);
+      if (cur.notMemorized) return;
+
+      const isIncrementAction = typeof valOrUpdater === 'function';
+      const prevVal = cur[field] || 0;
+      const computedNext = isIncrementAction ? valOrUpdater(prevVal) : valOrUpdater;
+      const nextVal = Math.max(0, Number(computedNext) || 0);
+
+      const curRawScore = computePassageRawScore(
+        cur,
+        passageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+      if (nextVal > prevVal && curRawScore <= 1e-9) {
+        return;
+      }
+
+      const updated: TestPassageGrade = {
+        ...cur,
+        [field]: nextVal,
+      };
+      const newRawScore = computePassageRawScore(
+        updated,
+        passageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+      const reachedZero = newRawScore <= 1e-9;
+
+      if (reachedZero) {
+        updated.completed = true;
+      }
+      updated.score = roundTestScore(newRawScore);
+      updated.maxScore = roundTestScore(passageMaxScore);
+
+      setPassageGrades((prev) => ({
+        ...prev,
+        [pNum]: updated,
+      }));
+
+      if (reachedZero && nextVal > prevVal) {
+        if (pNum < requiredPassages) {
+          if (isIncrementAction) {
+            syncPassageSelection(pNum + 1);
+          }
+          showPassageNotice(
+            `انتهت درجة المقطع ${toArabicDigits(pNum)} (٠ / ${formatTestScoreAr(passageMaxScore)}) — الانتقال للمقطع ${toArabicDigits(pNum + 1)}`
+          );
+        } else {
+          showPassageNotice(
+            `انتهت درجة المقطع ${toArabicDigits(pNum)} (٠ / ${formatTestScoreAr(passageMaxScore)}) — اكتمل تقييم جميع المقاطع ✓`
+          );
+        }
+      }
+    },
+    [
+      activePassageNumber,
+      getPassageGrade,
+      passageMaxScore,
+      fathDeduction,
+      tashkeelDeduction,
+      tajweedDeduction,
+      requiredPassages,
+      syncPassageSelection,
+      showPassageNotice,
+    ]
+  );
+
+  const setActiveFath = useCallback(
+    (val: number | ((prev: number) => number)) => updateActivePassageError('fath', val),
+    [updateActivePassageError]
+  );
+  const setActiveTashkeel = useCallback(
+    (val: number | ((prev: number) => number)) => updateActivePassageError('tashkeel', val),
+    [updateActivePassageError]
+  );
+  const setActiveTajweed = useCallback(
+    (val: number | ((prev: number) => number)) => updateActivePassageError('tajweed', val),
+    [updateActivePassageError]
+  );
 
   const { newPages, previousWeekPages } = useMemo(() => {
     const newP = new Set<number>();
@@ -118,23 +436,23 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
     if (activeStudent) {
       const studentPages = getMemorizedPagesData(activeStudent, evaluations);
       
-      // If specific surahs are selected for the test, those are the newPages to test
-      if (selectedSurahs.length > 0) {
+      // إذا قام المعلم بتعديل سور الاختبار يدوياً، نعتمدها كنطاق الاختبار
+      if (isSurahsModified && selectedSurahs.length > 0) {
         selectedSurahs.forEach(surah => {
-          const sIndex = surahNames.indexOf(surah) + 1;
+          const sIndex = surahNames.indexOf(surah);
           if (sIndex > 0 && surahPagesMap[sIndex]) {
             surahPagesMap[sIndex].forEach(p => newP.add(p));
           }
         });
         
-        // All other memorized pages of the student (old memorization + previous evaluations) are previousWeekPages
+        // بقية صفحات المحفوظ الفعلي للطالب
         studentPages.totalSet.forEach(p => {
           if (!newP.has(p)) {
             prevP.add(p);
           }
         });
       } else {
-        // If no surahs manually selected, all new evaluations pages are newPages, and old memorized pages are previousWeekPages
+        // الافتراضي: المحفوظ الفعلي الدقيق للطالب (الجديد + القديم) لتوزيع عادل تماماً على كامل المحفوظ
         studentPages.newSet.forEach(p => newP.add(p));
         studentPages.oldSet.forEach(p => {
           if (!newP.has(p)) {
@@ -148,7 +466,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
       newPages: Array.from(newP).sort((a, b) => a - b), 
       previousWeekPages: Array.from(prevP).sort((a, b) => a - b)
     };
-  }, [activeStudent, selectedSurahs, evaluations]);
+  }, [activeStudent, selectedSurahs, isSurahsModified, evaluations]);
 
   // التحميل المسبق التلقائي لصفحات المصحف المصورة الخاصة بالاختبار في الخلفية فور اختيار الطالب
   useEffect(() => {
@@ -189,19 +507,6 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
     }
   };
 
-  const handleReplacePassageWithDeduction = (passageNumber: number) => {
-    if (activeStudent && activeStudentPassagesInfo) {
-      const allStudentPages = Array.from(new Set([...newPages, ...previousWeekPages])).sort((a, b) => a - b);
-      const newPassage = generateSingleReplacementPassage(allStudentPages, passageNumber, suggestedPassages);
-      setSuggestedPassages(prev => prev.map(p => p.passageNumber === passageNumber ? newPassage : p));
-      setTestPassageChanges(prev => prev + 1);
-      setCompletedPassages(prev => prev.filter(num => num !== passageNumber));
-      if (activePassageForMushaf?.passageNumber === passageNumber) {
-        setActivePassageForMushaf(newPassage);
-      }
-    }
-  };
-
   const bottomSectionRef = useRef<HTMLDivElement>(null);
   const openedSuggestedPassageRef = useRef(false);
 
@@ -226,7 +531,9 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
   }, [isSuggestedPassagesEnabled, scrollToBottomSection]);
 
   const handleOpenPassageInMushaf = (passage: SuggestedTestPassage) => {
+    if (!isPassageUnlocked(passage.passageNumber)) return;
     openedSuggestedPassageRef.current = true;
+    setActivePassageNumber(passage.passageNumber);
     setActivePassageForMushaf(passage);
     setIsMushafOpen(true);
   };
@@ -278,23 +585,84 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
   const weekEvaluations = useMemo(() => evaluations.filter(e => e.weekNumber === selectedWeek && e.isTest && (e.testName === currentTestName || (!e.testName && !testName))), [evaluations, selectedWeek, currentTestName, testName]);
 
   const loadExistingEvaluation = (student: Student) => {
-    setCompletedPassages([]);
+    const stPassagesInfo = getStudentTestPassagesInfo(student, evaluations);
+    const reqCount = stPassagesInfo.requiredPassages;
+    const perPassageMax = totalTestMaxScore / Math.max(1, reqCount);
+    setPassageNotice(null);
+
     const evaluation = weekEvaluations.find(e => e.studentId === student.id);
     if (evaluation) {
       setExistingEvaluation(evaluation);
-      setTestFath(evaluation.testFathErrors || 0);
-      setTestTashkeel(evaluation.testTashkeelErrors || 0);
-      setTestTajweed(evaluation.testTajweedErrors || 0);
-      setTestPassageChanges(evaluation.testPassageChanges || 0);
+      if (evaluation.testPassagesDetails && evaluation.testPassagesDetails.length === reqCount) {
+        const restored: Record<number, TestPassageGrade> = {};
+        let firstUncompleted = reqCount;
+        let foundUncompleted = false;
+        evaluation.testPassagesDetails.forEach((detail, idx) => {
+          const pNum = detail.passageNumber || idx + 1;
+          restored[pNum] = {
+            passageNumber: pNum,
+            fath: detail.fath || 0,
+            tashkeel: detail.tashkeel || 0,
+            tajweed: detail.tajweed || 0,
+            notMemorized: Boolean(detail.notMemorized),
+            completed: Boolean(detail.completed),
+            score: roundTestScore(
+              computePassageRawScore(detail, perPassageMax, fathDeduction, tashkeelDeduction, tajweedDeduction)
+            ),
+            maxScore: roundTestScore(perPassageMax),
+          };
+          if (!detail.completed && !foundUncompleted) {
+            firstUncompleted = pNum;
+            foundUncompleted = true;
+          }
+        });
+        setPassageGrades(restored);
+        setActivePassageNumber(firstUncompleted);
+      } else {
+        // استعادة تقييم اختبار قديم (قبل تقسيم الدرجات بالمقاطع) مع توزيع الأخطاء على المقاطع
+        const restored = createInitialPassageGrades(reqCount, perPassageMax);
+        let remNotMem = Math.min(reqCount, evaluation.testPassageChanges || 0);
+        for (let i = reqCount; i >= 1 && remNotMem > 0; i--) {
+          restored[i].notMemorized = true;
+          restored[i].completed = true;
+          restored[i].score = 0;
+          remNotMem--;
+        }
+        let remFath = evaluation.testFathErrors || 0;
+        let remTashkeel = evaluation.testTashkeelErrors || 0;
+        let remTajweed = evaluation.testTajweedErrors || 0;
+
+        for (let i = 1; i <= reqCount; i++) {
+          restored[i].completed = true;
+          if (restored[i].notMemorized) continue;
+          let budget = perPassageMax;
+          while (remFath > 0 && budget > 1e-9) {
+            restored[i].fath += 1;
+            remFath -= 1;
+            budget -= fathDeduction;
+          }
+          while (remTashkeel > 0 && budget > 1e-9) {
+            restored[i].tashkeel += 1;
+            remTashkeel -= 1;
+            budget -= tashkeelDeduction;
+          }
+          while (remTajweed > 0 && budget > 1e-9) {
+            restored[i].tajweed += 1;
+            remTajweed -= 1;
+            budget -= tajweedDeduction;
+          }
+          restored[i].score = roundTestScore(Math.max(0, budget));
+        }
+        setPassageGrades(restored);
+        setActivePassageNumber(reqCount);
+      }
       setNotes(evaluation.notes || '');
       setSelectedSurahs(evaluation.surahs || []);
       setIsSurahsModified(false);
     } else {
       setExistingEvaluation(null);
-      setTestFath(0);
-      setTestTashkeel(0);
-      setTestTajweed(0);
-      setTestPassageChanges(0);
+      setPassageGrades(createInitialPassageGrades(reqCount, perPassageMax));
+      setActivePassageNumber(1);
       setNotes('');
       const autoSurahs = calculateAutoSurahs(student);
       setSelectedSurahs(autoSurahs);
@@ -302,17 +670,26 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
     }
   };
 
-  const fathDeduction = testDeductions?.fath ?? 1;
-  const tashkeelDeduction = testDeductions?.tashkeel ?? 1;
-  const tajweedDeduction = testDeductions?.tajweed ?? 0.5;
-  const passageChangeDeduction = testDeductions?.passageChange ?? 2;
-  const currentScore = Math.max(0, testScore - (testFath * fathDeduction + testTashkeel * tashkeelDeduction + testTajweed * tajweedDeduction + testPassageChanges * passageChangeDeduction));
-
   const handleSave = async () => {
-    if (!selectedWeek || !activeStudent) return;
+    if (!selectedWeek || !activeStudent || !allPassagesCompleted) return;
     
     setIsSaving(true);
     const dateStr = new Date().toLocaleDateString('en-GB');
+
+    const passagesDetailsList: TestPassageGrade[] = Array.from({ length: requiredPassages }, (_, i) => {
+      const pNum = i + 1;
+      const g = getPassageGrade(pNum);
+      return {
+        passageNumber: pNum,
+        fath: g.fath || 0,
+        tashkeel: g.tashkeel || 0,
+        tajweed: g.tajweed || 0,
+        notMemorized: Boolean(g.notMemorized),
+        completed: Boolean(g.completed),
+        score: roundTestScore(passageScoresMap[pNum] ?? passageMaxScore),
+        maxScore: roundTestScore(passageMaxScore),
+      };
+    });
 
     const evalData: Evaluation = {
         id: existingEvaluation ? existingEvaluation.id : Date.now(),
@@ -324,12 +701,13 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
         evaluationDate: existingEvaluation?.evaluationDate || dateStr,
         isTest: true,
         testName: testName || `اختبار أسبوع ${selectedWeek}`,
-        testFathErrors: testFath,
-        testTashkeelErrors: testTashkeel,
-        testTajweedErrors: testTajweed,
-        testPassageChanges: testPassageChanges,
-        testMaxScore: testScore,
+        testFathErrors: totalFath,
+        testTashkeelErrors: totalTashkeel,
+        testTajweedErrors: totalTajweed,
+        testPassageChanges: totalNotMemorizedCount,
+        testMaxScore: totalTestMaxScore,
         testTotalScore: currentScore,
+        testPassagesDetails: passagesDetailsList,
         surahs: selectedSurahs.length > 0 ? selectedSurahs : undefined,
         notes: notes || null,
         updatedAt: Date.now()
@@ -402,9 +780,11 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
   // الاحتفاظ بأحدث قيم نموذج الاختبار عبر ref لمنع إعادة تسجيل معالج الرجوع مع كل خطأ
   const testStateRef = React.useRef({
-    testFath,
-    testTashkeel,
-    testTajweed,
+    totalFath,
+    totalTashkeel,
+    totalTajweed,
+    totalNotMemorizedCount,
+    completedCount: completedPassages.length,
     notes,
     isMushafOpen,
     isSurahOpen,
@@ -413,9 +793,11 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
   useEffect(() => {
     testStateRef.current = {
-      testFath,
-      testTashkeel,
-      testTajweed,
+      totalFath,
+      totalTashkeel,
+      totalTajweed,
+      totalNotMemorizedCount,
+      completedCount: completedPassages.length,
       notes,
       isMushafOpen,
       isSurahOpen,
@@ -427,7 +809,17 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
   useEffect(() => {
     if (currentStep === 'test') {
       return registerBackHandler(() => {
-        const { testFath: f, testTashkeel: ts, testTajweed: tj, notes: n, isMushafOpen: mOpen, isSurahOpen: sOpen, handleCloseMushaf: closeM } = testStateRef.current;
+        const {
+          totalFath: f,
+          totalTashkeel: ts,
+          totalTajweed: tj,
+          totalNotMemorizedCount: nm,
+          completedCount,
+          notes: n,
+          isMushafOpen: mOpen,
+          isSurahOpen: sOpen,
+          handleCloseMushaf: closeM,
+        } = testStateRef.current;
         if (mOpen) {
           closeM();
           return true;
@@ -436,7 +828,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
           setIsSurahOpen(false);
           return true;
         }
-        if (f > 0 || ts > 0 || tj > 0 || (n && n.trim() !== '')) {
+        if (f > 0 || ts > 0 || tj > 0 || nm > 0 || completedCount > 0 || (n && n.trim() !== '')) {
           if (window.confirm('هل تريد الرجوع لاختيار طالب آخر؟ سيتم فقدان الدرجات غير المحفوظة.')) {
             setCurrentStep('selectStudent');
             setActiveStudent(null);
@@ -631,7 +1023,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
         )}
 
         {currentStep === 'test' && activeStudent && (() => {
-            const ErrorCounter = ({ label, value, onChange, incrementText = "-1", color = "red" }: any) => {
+            const ErrorCounter = ({ label, value, onChange, incrementText = "-1", color = "red", disabledClick = false, disabledInput = false }: any) => {
                 const colorConfig = {
                     red: {
                         container: 'bg-gradient-to-r sm:bg-gradient-to-b from-rose-50/90 to-red-50/70 dark:from-rose-950/40 dark:to-red-950/30 border-2 border-rose-200 dark:border-rose-800/70 hover:border-rose-400 dark:hover:border-rose-600',
@@ -670,8 +1062,13 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
                 return (
                 <div 
-                    onClick={() => onChange(value + 1)} 
-                    className={`rounded-2xl shadow-xs overflow-hidden flex items-stretch group cursor-pointer transition-all active:scale-[0.98] h-14 sm:h-18 ${currentConfig.container}`}
+                    onClick={() => {
+                      if (disabledClick) return;
+                      onChange((prev: number) => (Number(prev) || 0) + 1);
+                    }} 
+                    className={`rounded-2xl shadow-xs overflow-hidden flex items-stretch group transition-all h-14 sm:h-18 ${currentConfig.container} ${
+                      disabledClick ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]'
+                    }`}
                 >
                     <div className="flex-1 flex items-center justify-between px-3 sm:px-4 select-none">
                         <div className="flex items-center gap-1.5">
@@ -689,11 +1086,12 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                                 onClick={(e) => e.stopPropagation()} 
                                 type="number" 
                                 min="0" 
+                                disabled={disabledInput}
                                 value={safeInputNumber(value)} 
                                 placeholder="0" 
                                 onChange={(e) => onChange(Math.max(0, parseSafeNumber(e.target.value)))} 
                                 onFocus={(e) => e.target.select()} 
-                                className={`w-full h-full text-center text-xl sm:text-2xl font-black bg-transparent ${currentConfig.input} focus:opacity-90 border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none z-10`} 
+                                className={`w-full h-full text-center text-xl sm:text-2xl font-black bg-transparent ${currentConfig.input} focus:opacity-90 border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none z-10 disabled:opacity-50`} 
                             />
                         </div>
                     </div>
@@ -750,36 +1148,35 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                                   <span className="text-[10px] sm:text-xs font-black bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-amber-100 px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg border border-amber-300/70 dark:border-amber-700 shrink-0">
                                     {activeStudentPassagesInfo.tierLabel}
                                   </span>
+                                  <span className="text-[10px] sm:text-xs font-black bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg border border-indigo-200 dark:border-indigo-700 shrink-0">
+                                    لكل مقطع: {formatTestScoreAr(passageMaxScore)} درجات
+                                  </span>
                                 </div>
                               </div>
                             </div>
 
-                            {/* مؤشر الإنجاز العددي في حال التفعيل */}
-                            {isSuggestedPassagesEnabled && suggestedPassages.length > 0 && (
-                              <div className="flex items-center gap-1.5 bg-white dark:bg-gray-800 px-2 sm:px-3 py-0.5 sm:py-1 rounded-lg sm:rounded-xl border border-amber-200 dark:border-gray-700 shadow-2xs">
-                                <span className="text-[11px] sm:text-xs font-black text-amber-950 dark:text-amber-200">
-                                  المسموع: {toArabicDigits(completedPassages.length)} من {toArabicDigits(suggestedPassages.length)}
+                            {/* مؤشر الإنجاز العددي */}
+                            <div className="flex items-center gap-1.5 bg-white dark:bg-gray-800 px-2 sm:px-3 py-0.5 sm:py-1 rounded-lg sm:rounded-xl border border-amber-200 dark:border-gray-700 shadow-2xs">
+                              <span className="text-[11px] sm:text-xs font-black text-amber-950 dark:text-amber-200">
+                                المُقيّم: {toArabicDigits(completedPassages.length)} من {toArabicDigits(requiredPassages)}
+                              </span>
+                              {allPassagesCompleted ? (
+                                <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/80 px-1.5 py-0.5 rounded-md">
+                                  مكتمل ✓
                                 </span>
-                                {completedPassages.length === suggestedPassages.length ? (
-                                  <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/80 px-1.5 py-0.5 rounded-md">
-                                    مكتمل ✓
-                                  </span>
-                                ) : null}
-                              </div>
-                            )}
+                              ) : null}
+                            </div>
                           </div>
 
                           {/* شريط التقدم المرئي للأجهزة الذكية */}
-                          {isSuggestedPassagesEnabled && suggestedPassages.length > 0 && (
-                            <div className="w-full bg-amber-200/60 dark:bg-gray-700 h-1.5 sm:h-2 rounded-full overflow-hidden">
-                              <div
-                                className="bg-gradient-to-r from-emerald-500 to-emerald-600 h-full rounded-full transition-all duration-300 ease-out"
-                                style={{
-                                  width: `${Math.min(100, Math.round((completedPassages.length / suggestedPassages.length) * 100))}%`
-                                }}
-                              />
-                            </div>
-                          )}
+                          <div className="w-full bg-amber-200/60 dark:bg-gray-700 h-1.5 sm:h-2 rounded-full overflow-hidden">
+                            <div
+                              className="bg-gradient-to-r from-emerald-500 to-emerald-600 h-full rounded-full transition-all duration-300 ease-out"
+                              style={{
+                                width: `${Math.min(100, Math.round((completedPassages.length / Math.max(1, requiredPassages)) * 100))}%`
+                              }}
+                            />
+                          </div>
 
                           {/* أزرار التحكم في تفعيل المقاطع المقترحة وإعادة التوليد */}
                           <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 pt-0.5 flex-wrap">
@@ -805,7 +1202,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                                 type="button"
                                 onClick={handleRegeneratePassages}
                                 className="px-2 py-1 sm:px-2.5 sm:py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1 shadow-2xs shrink-0"
-                                title="إعادة المقترحات"
+                                title="إعادة توزيع المقاطع المقترحة"
                               >
                                 <Shuffle className="w-3 h-3 shrink-0" />
                                 <span>إعادة المقترحات</span>
@@ -814,25 +1211,28 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                           </div>
                         </div>
 
-                        {/* في حال تفعيل المقاطع المقترحة: زر فتح موحد للمقاطع المقترحة وقائمة المقاطع */}
+                        {/* في حال تفعيل المقاطع المقترحة: زر فتح موحد وقائمة المقاطع المتدرجة */}
                         {isSuggestedPassagesEnabled && suggestedPassages.length > 0 ? (
                           <div className="space-y-2">
-                            {/* زر موحد لفتح المقاطع المقترحة في المصحف والتنقل بينها */}
+                            {/* زر موحد لفتح المقطع الحالي في المصحف */}
                             <button
                               type="button"
                               onClick={() => {
-                                const targetPassage = suggestedPassages.find(p => !completedPassages.includes(p.passageNumber)) || suggestedPassages[0];
+                                const targetPassage =
+                                  suggestedPassages.find(p => p.passageNumber === activePassageNumber && isPassageUnlocked(p.passageNumber)) ||
+                                  suggestedPassages.find(p => !completedPassages.includes(p.passageNumber) && isPassageUnlocked(p.passageNumber)) ||
+                                  suggestedPassages[0];
                                 if (targetPassage) handleOpenPassageInMushaf(targetPassage);
                               }}
                               className="w-full min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 py-2 sm:py-2.5 bg-gradient-to-r from-amber-500 via-amber-600 to-amber-500 hover:from-amber-600 hover:to-amber-700 text-white font-black rounded-xl sm:rounded-2xl shadow-sm hover:shadow transition-all active:scale-98 flex items-center justify-between gap-2.5 border-2 border-amber-600 dark:border-amber-500 cursor-pointer select-none"
-                              title="انقر لفتح المقاطع المقترحة في المصحف"
+                              title="انقر لفتح المقطع الحالي في المصحف"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <div className="p-1.5 bg-white/20 rounded-lg shrink-0">
                                   <BookOpen className="w-5 h-5 text-white" />
                                 </div>
                                 <span className="text-xs sm:text-base font-black">
-                                  فتح المقاطع المقترحة في المصحف
+                                  فتح المقطع {toArabicDigits(activePassageNumber)} في المصحف
                                 </span>
                               </div>
 
@@ -842,10 +1242,15 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                               </div>
                             </button>
 
-                            {/* نصوص مميزة بتنسيق خفيف ومدمج للمقاطع المقترحة محسنة لشاشات الهواتف */}
+                            {/* قائمة المقاطع المقترحة مع القفل التسلسلي ودرجة كل مقطع وزر غير حافظ */}
                             <div className="bg-amber-50/70 dark:bg-gray-850/80 rounded-xl sm:rounded-2xl border border-amber-200/90 dark:border-gray-700/90 p-1.5 sm:p-2 space-y-1.5 shadow-2xs">
                               {suggestedPassages.map((passage) => {
-                                const isDone = completedPassages.includes(passage.passageNumber);
+                                const pNum = passage.passageNumber;
+                                const pGrade = getPassageGrade(pNum);
+                                const isDone = Boolean(pGrade.completed);
+                                const isCurrent = activePassageNumber === pNum;
+                                const unlocked = isPassageUnlocked(pNum);
+                                const pScore = roundTestScore(passageScoresMap[pNum] ?? passageMaxScore);
                                 const singlePassageText = passage.description && passage.description.startsWith('صفحة')
                                   ? passage.description
                                   : formatPassageDescription(
@@ -860,61 +1265,110 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                                   <div
                                     key={passage.id}
                                     className={`flex items-start justify-between gap-2 sm:gap-2.5 p-2 sm:py-2.5 sm:px-3 rounded-lg sm:rounded-xl transition-all border ${
-                                      isDone
-                                        ? 'bg-amber-100/60 dark:bg-amber-950/25 border-amber-300 dark:border-amber-800/80 text-amber-950 dark:text-amber-100'
-                                        : 'bg-white/95 dark:bg-gray-800/90 border-amber-200/80 dark:border-gray-700 hover:border-amber-300 text-gray-800 dark:text-gray-200'
+                                      !unlocked
+                                        ? 'bg-gray-100/80 dark:bg-gray-800/50 border-gray-200 dark:border-gray-700/70 opacity-60'
+                                        : isCurrent
+                                          ? 'bg-indigo-50/90 dark:bg-indigo-950/35 border-indigo-400 dark:border-indigo-500 ring-2 ring-indigo-300/60 dark:ring-indigo-600/40 text-gray-900 dark:text-white'
+                                          : isDone
+                                            ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-800/80 text-emerald-950 dark:text-emerald-100'
+                                            : 'bg-white/95 dark:bg-gray-800/90 border-amber-200/80 dark:border-gray-700 hover:border-amber-300 text-gray-800 dark:text-gray-200'
                                     }`}
                                   >
                                     <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                                      {/* مربع فحص تفاعلي بلون بني لتحديد إنجاز المقطع بحجم ثابت ومريح للمس */}
+                                      {/* مربع تعيين ✅ لإنجاز المقطع */}
                                       <button
                                         type="button"
+                                        disabled={!unlocked}
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          togglePassage(passage.passageNumber);
+                                          togglePassage(pNum);
                                         }}
-                                        className={`w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg shrink-0 mt-0.5 flex items-center justify-center transition-all border-2 cursor-pointer select-none active:scale-90 ${
-                                          isDone
-                                            ? 'bg-[#78350f] border-[#78350f] dark:bg-[#92400e] dark:border-[#92400e] text-white shadow-xs'
-                                            : 'bg-white dark:bg-gray-700 border-[#78350f] dark:border-amber-600 hover:bg-amber-50 dark:hover:bg-gray-650'
+                                        className={`w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg shrink-0 mt-0.5 flex items-center justify-center transition-all border-2 select-none ${
+                                          !unlocked
+                                            ? 'bg-gray-200 dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-400 cursor-not-allowed'
+                                            : isDone
+                                              ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs cursor-pointer active:scale-90'
+                                              : 'bg-white dark:bg-gray-700 border-[#78350f] dark:border-amber-600 hover:bg-amber-50 dark:hover:bg-gray-650 cursor-pointer active:scale-90'
                                         }`}
-                                        title={isDone ? 'تم التسميع - انقر للإلغاء' : 'انقر لتحديد المقطع كمُنجز'}
+                                        title={
+                                          !unlocked
+                                            ? 'مقفل حتى تقييم المقطع السابق وتعيين ✅'
+                                            : isDone
+                                              ? 'تم التقييم - انقر للإلغاء'
+                                              : 'تعيين ✅ للمقطع والانتقال للتالي'
+                                        }
                                       >
-                                        {isDone && <Check className="w-4 h-4 text-white stroke-[3.5]" />}
+                                        {!unlocked ? (
+                                          <Lock className="w-3.5 h-3.5" />
+                                        ) : isDone ? (
+                                          <Check className="w-4 h-4 text-white stroke-[3.5]" />
+                                        ) : null}
                                       </button>
 
-                                      {/* تفاصيل المقطع كاملاً بدون اقتطاع مع إمكانية الفتح المباشر في المصحف عند النقر */}
+                                      {/* تفاصيل المقطع مع درجته الخاصة */}
                                       <div 
-                                        className="flex-1 min-w-0 cursor-pointer select-none"
-                                        onClick={() => handleOpenPassageInMushaf(passage)}
-                                        title="انقر لفتح هذا المقطع مباشرة في المصحف"
+                                        className={`flex-1 min-w-0 select-none ${unlocked ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                                        onClick={() => {
+                                          if (!unlocked) return;
+                                          handleOpenPassageInMushaf(passage);
+                                        }}
+                                        title={
+                                          unlocked
+                                            ? 'انقر لفتح هذا المقطع في المصحف'
+                                            : 'أكمل تقييم المقطع السابق أولاً لفتح هذا المقطع'
+                                        }
                                       >
                                         <div className="text-xs sm:text-sm leading-relaxed">
-                                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                                             <span className="font-black text-amber-900 dark:text-amber-300 shrink-0">
-                                              المقطع {toArabicDigits(passage.passageNumber)}.
+                                              المقطع {toArabicDigits(pNum)}.
                                             </span>
-                                            <span className={`font-bold ${isDone ? 'text-amber-950 dark:text-amber-100' : 'text-gray-800 dark:text-gray-200'} break-words whitespace-normal`}>
+                                            <span className={`font-bold ${isDone ? 'text-emerald-950 dark:text-emerald-100' : 'text-gray-800 dark:text-gray-200'} break-words whitespace-normal`}>
                                               {singlePassageText}
+                                            </span>
+                                            <span className={`text-[10px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-md border shrink-0 ${
+                                              pGrade.notMemorized || pScore <= 0
+                                                ? 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                                : isDone
+                                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                                                  : 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800'
+                                            }`}>
+                                              {pGrade.notMemorized
+                                                ? `غير حافظ (٠ / ${formatTestScoreAr(passageMaxScore)})`
+                                                : `${formatTestScoreAr(pScore)} / ${formatTestScoreAr(passageMaxScore)}`}
                                             </span>
                                           </div>
                                         </div>
                                       </div>
                                     </div>
 
-                                    {/* زر تدوير / تغيير هذا المقطع في الزاوية اليسار العلوية موازياً لمربع الإنجاز مع خصم درجتين وبدون كلمة تغيير */}
+                                    {/* زر غير حافظ (بدلاً من إعادة المقطع) */}
                                     <button
                                       type="button"
+                                      disabled={!unlocked}
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleReplacePassageWithDeduction(passage.passageNumber);
+                                        handleTogglePassageNotMemorized(pNum);
                                       }}
-                                      className="shrink-0 self-start mt-0.5 min-h-[28px] h-7 px-2 py-0.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border border-purple-500 cursor-pointer select-none"
-                                      title={`تغيير هذا المقطع المقترح وخصم ${toArabicDigits(passageChangeDeduction)} درجات`}
+                                      className={`shrink-0 self-start mt-0.5 min-h-[28px] h-7 px-2 py-0.5 rounded-lg text-[11px] font-black shadow-xs transition-all flex items-center justify-center gap-1 border select-none ${
+                                        !unlocked
+                                          ? 'bg-gray-200 dark:bg-gray-700 text-gray-400 border-gray-300 dark:border-gray-600 cursor-not-allowed'
+                                          : pGrade.notMemorized
+                                            ? 'bg-rose-800 hover:bg-rose-900 text-white border-rose-950 ring-2 ring-rose-300 cursor-pointer active:scale-95'
+                                            : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500 cursor-pointer active:scale-95'
+                                      }`}
+                                      title={
+                                        !unlocked
+                                          ? 'مقفل حتى تقييم المقطع السابق'
+                                          : pGrade.notMemorized
+                                            ? 'تم تحديد غير حافظ - انقر للإلغاء'
+                                            : `غير حافظ - يخصم ${formatTestScoreAr(passageMaxScore)} درجات`
+                                      }
                                     >
-                                      <RotateCw className="w-3.5 h-3.5 text-white shrink-0" />
-                                      <span className="text-[10px] bg-purple-900/90 text-purple-100 px-1 py-0.5 rounded-md font-black leading-none">
-                                        (-{toArabicDigits(passageChangeDeduction)})
+                                      <Ban className="w-3 h-3 shrink-0" />
+                                      <span>{pGrade.notMemorized ? 'غير حافظ ✓' : 'غير حافظ'}</span>
+                                      <span className="text-[10px] bg-rose-950/50 text-rose-100 px-1 py-0.5 rounded font-black leading-none">
+                                        (-{formatTestScoreAr(passageMaxScore)})
                                       </span>
                                     </button>
                                   </div>
@@ -923,29 +1377,62 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                             </div>
                           </div>
                         ) : (
-                          /* الوضع اليدوي عند تعطيل المقاطع المقترحة */
-                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-white dark:bg-gray-800 p-3.5 rounded-2xl border-2 border-amber-200 dark:border-gray-700 w-full shadow-2xs">
-                            <span className="text-xs sm:text-sm font-black text-gray-700 dark:text-gray-200 whitespace-nowrap">
-                              تتبع المقاطع المسموعة ({toArabicDigits(completedPassages.length)}/{toArabicDigits(activeStudentPassagesInfo?.requiredPassages ?? 1)}):
-                            </span>
-                            <div className={`grid ${(activeStudentPassagesInfo?.requiredPassages ?? 1) === 1 ? 'grid-cols-1' : 'grid-cols-2'} sm:flex sm:items-center sm:justify-end gap-2 w-full sm:w-auto`}>
-                              {Array.from({ length: activeStudentPassagesInfo?.requiredPassages ?? 1 }, (_, i) => {
+                          /* الوضع اليدوي عند تعطيل المقاطع المقترحة مع القفل التسلسلي ودرجة كل مقطع */
+                          <div className="flex flex-col gap-2.5 bg-white dark:bg-gray-800 p-3.5 rounded-2xl border-2 border-amber-200 dark:border-gray-700 w-full shadow-2xs">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-xs sm:text-sm font-black text-gray-700 dark:text-gray-200">
+                                المقاطع ({toArabicDigits(completedPassages.length)}/{toArabicDigits(requiredPassages)}) — قيّم بالتسلسل:
+                              </span>
+                              <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                                المقطع النشط: {toArabicDigits(activePassageNumber)}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 w-full">
+                              {Array.from({ length: requiredPassages }, (_, i) => {
                                 const pNum = i + 1;
-                                const isDone = completedPassages.includes(pNum);
+                                const pGrade = getPassageGrade(pNum);
+                                const isDone = Boolean(pGrade.completed);
+                                const isCurrent = activePassageNumber === pNum;
+                                const unlocked = isPassageUnlocked(pNum);
+                                const pScore = roundTestScore(passageScoresMap[pNum] ?? passageMaxScore);
                                 return (
                                   <button
                                     key={pNum}
                                     type="button"
-                                    onClick={() => togglePassage(pNum)}
-                                    className={`w-full sm:w-auto sm:flex-1 min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-black transition-colors cursor-pointer select-none active:scale-95 whitespace-nowrap flex items-center justify-center gap-1.5 shadow-2xs border-2 shrink-0 ${
-                                      isDone
-                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
-                                        : 'bg-amber-100/90 hover:bg-amber-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-gray-600'
+                                    disabled={!unlocked}
+                                    onClick={() => handleSelectPassageNumber(pNum)}
+                                    className={`w-full min-h-[48px] px-2.5 py-2 rounded-xl text-xs font-black transition-all select-none flex flex-col items-center justify-center gap-0.5 shadow-2xs border-2 ${
+                                      !unlocked
+                                        ? 'bg-gray-100 dark:bg-gray-700/50 text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-700 opacity-60 cursor-not-allowed'
+                                        : isCurrent
+                                          ? 'bg-indigo-600 text-white border-indigo-700 ring-2 ring-indigo-300 dark:ring-indigo-500/40 cursor-pointer active:scale-95'
+                                          : isDone
+                                            ? pGrade.notMemorized || pScore <= 0
+                                              ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 cursor-pointer active:scale-95'
+                                              : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer active:scale-95'
+                                            : 'bg-amber-100/90 hover:bg-amber-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-gray-600 cursor-pointer active:scale-95'
                                     }`}
-                                    title={`المقطع ${toArabicDigits(pNum)} - انقر لتحديد الاكتمال`}
+                                    title={
+                                      !unlocked
+                                        ? `المقطع ${toArabicDigits(pNum)} مقفل حتى اعتماد المقطع السابق ✅`
+                                        : `المقطع ${toArabicDigits(pNum)} - الدرجة: ${formatTestScoreAr(pScore)} / ${formatTestScoreAr(passageMaxScore)}`
+                                    }
                                   >
-                                    <span className="w-4 h-4 inline-flex items-center justify-center shrink-0 text-xs font-black">{isDone ? '✓' : '○'}</span>
-                                    <span>المقطع {toArabicDigits(pNum)}</span>
+                                    <div className="flex items-center gap-1">
+                                      {!unlocked ? (
+                                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                                      ) : isDone ? (
+                                        <Check className="w-3.5 h-3.5 shrink-0 stroke-[3]" />
+                                      ) : (
+                                        <span className="text-[11px]">○</span>
+                                      )}
+                                      <span>المقطع {toArabicDigits(pNum)}</span>
+                                    </div>
+                                    <span className={`text-[10px] font-bold ${isCurrent || isDone ? 'opacity-90' : 'text-amber-800 dark:text-amber-300'}`}>
+                                      {pGrade.notMemorized
+                                        ? 'غير حافظ (٠)'
+                                        : `${formatTestScoreAr(pScore)} / ${formatTestScoreAr(passageMaxScore)}`}
+                                    </span>
                                   </button>
                                 );
                               })}
@@ -1012,21 +1499,132 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                     </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <ErrorCounter label="أخطاء الفتح" value={testFath} onChange={setTestFath} incrementText={`-${fathDeduction}`} color="red" />
-                    <ErrorCounter label="أخطاء التشكيل" value={testTashkeel} onChange={setTestTashkeel} incrementText={`-${tashkeelDeduction}`} color="amber" />
-                    <ErrorCounter label="أخطاء التجويد" value={testTajweed} onChange={setTestTajweed} incrementText={`-${tajweedDeduction}`} color="yellow" />
-                </div>
+                {/* شريط المقطع النشط ودرجته الخاصة وزر اعتماده والانتقال للتالي */}
+                <div className="rounded-2xl border-2 border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-black">
+                        المقطع {toArabicDigits(activePassageNumber)} من {toArabicDigits(requiredPassages)}
+                      </span>
+                      <span className={`px-2.5 py-1 rounded-xl text-xs sm:text-sm font-black border ${
+                        activePassageScore <= 0
+                          ? 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                          : 'bg-white dark:bg-gray-800 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700'
+                      }`}>
+                        درجة المقطع: {formatTestScoreAr(activePassageScore)} / {formatTestScoreAr(passageMaxScore)}
+                      </span>
+                      {activeGrade.notMemorized ? (
+                        <span className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-black">
+                          غير حافظ
+                        </span>
+                      ) : activePassageExhausted ? (
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[11px] font-black">
+                          استُنفدت درجة المقطع
+                        </span>
+                      ) : null}
+                    </div>
 
-                {/* زر خصم تغيير المقطع أسفل أزرار الخطأ */}
-                <div className="mt-3">
-                    <ErrorCounter 
-                        label="خصم تغيير المقطع (طلب الطالب تغيير المقطع)" 
-                        value={testPassageChanges} 
-                        onChange={setTestPassageChanges} 
-                        incrementText={`-${passageChangeDeduction}`} 
-                        color="purple" 
-                    />
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => togglePassage(activePassageNumber)}
+                        className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all active:scale-95 flex items-center gap-1.5 shadow-xs border cursor-pointer ${
+                          activeGrade.completed
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700'
+                        }`}
+                      >
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>
+                          {activeGrade.completed
+                            ? 'تم تقييم المقطع ✅'
+                            : activePassageNumber < requiredPassages
+                              ? 'اعتماد المقطع ✅ والتالي'
+                              : 'اعتماد المقطع الأخير ✅'}
+                        </span>
+                      </button>
+
+                      {activePassageNumber < requiredPassages && (
+                        <button
+                          type="button"
+                          disabled={!isPassageUnlocked(activePassageNumber + 1)}
+                          onClick={() => handleSelectPassageNumber(activePassageNumber + 1)}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-indigo-700 hover:bg-indigo-800 text-white disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed transition-all flex items-center gap-1 cursor-pointer"
+                          title={
+                            isPassageUnlocked(activePassageNumber + 1)
+                              ? `الانتقال للمقطع ${toArabicDigits(activePassageNumber + 1)}`
+                              : 'يجب اعتماد المقطع الحالي ✅ قبل الانتقال للتالي'
+                          }
+                        >
+                          {!isPassageUnlocked(activePassageNumber + 1) && <Lock className="w-3 h-3" />}
+                          <span>المقطع {toArabicDigits(activePassageNumber + 1)} ◀</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {passageNotice && (
+                    <div className="px-3 py-2 rounded-xl bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 text-xs font-black text-center">
+                      {passageNotice}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <ErrorCounter
+                        label="أخطاء الفتح"
+                        value={activeGrade.fath}
+                        onChange={setActiveFath}
+                        incrementText={`-${fathDeduction}`}
+                        color="red"
+                        disabledClick={activePassageExhausted}
+                        disabledInput={activeGrade.notMemorized}
+                      />
+                      <ErrorCounter
+                        label="أخطاء التشكيل"
+                        value={activeGrade.tashkeel}
+                        onChange={setActiveTashkeel}
+                        incrementText={`-${tashkeelDeduction}`}
+                        color="amber"
+                        disabledClick={activePassageExhausted}
+                        disabledInput={activeGrade.notMemorized}
+                      />
+                      <ErrorCounter
+                        label="أخطاء التجويد"
+                        value={activeGrade.tajweed}
+                        onChange={setActiveTajweed}
+                        incrementText={`-${tajweedDeduction}`}
+                        color="yellow"
+                        disabledClick={activePassageExhausted}
+                        disabledInput={activeGrade.notMemorized}
+                      />
+                  </div>
+
+                  {/* زر غير حافظ للمقطع النشط بدلاً من إعادة/تغيير المقطع */}
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePassageNotMemorized(activePassageNumber)}
+                    className={`w-full min-h-[50px] px-4 py-2.5 rounded-2xl border-2 font-black text-sm sm:text-base transition-all active:scale-[0.98] flex items-center justify-between gap-2 shadow-xs cursor-pointer ${
+                      activeGrade.notMemorized
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-2 ring-rose-300 dark:ring-rose-500/40'
+                        : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-900 dark:text-rose-100 border-rose-300 dark:border-rose-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Ban className="w-5 h-5 shrink-0" />
+                      <span>
+                        {activeGrade.notMemorized
+                          ? `المقطع ${toArabicDigits(activePassageNumber)}: غير حافظ ✓ (انقر للإلغاء)`
+                          : `غير حافظ للمقطع ${toArabicDigits(activePassageNumber)}`}
+                      </span>
+                    </span>
+                    <span className={`px-2.5 py-1 rounded-xl text-xs sm:text-sm font-black ${
+                      activeGrade.notMemorized
+                        ? 'bg-rose-800 text-rose-100'
+                        : 'bg-rose-600 text-white'
+                    }`}>
+                      خصم {formatTestScoreAr(passageMaxScore)} درجات
+                    </span>
+                  </button>
                 </div>
 
                 {/* قسم الملاحظات والنتيجة وزر الحفظ - يتم التمرير إليه بسلاسة عند إغلاق مقاطع الاختبار */}
@@ -1036,13 +1634,43 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                       <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="أضف أي ملاحظات حول أداء الطالب في الاختبار..." className="w-full p-4 bg-gray-50 border border-gray-200 rounded-2xl min-h-[100px] text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                   </div>
 
-                  <div className={`p-5 rounded-2xl border-2 flex justify-between items-center ${currentScore < (testScore * 0.5) ? 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800' : 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800'}`}>
-                      <span className="text-sm font-black text-gray-700 dark:text-gray-300">الدرجة النهائية:</span>
-                      <div className="flex items-baseline gap-1">
-                          <span className={`text-4xl font-black ${currentScore < (testScore * 0.5) ? 'text-red-700 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>{currentScore}</span>
-                          <span className="text-sm font-bold text-gray-400">/ {testScore}</span>
+                  <div className={`p-5 rounded-2xl border-2 space-y-3 ${currentScore < (totalTestMaxScore * 0.5) ? 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800' : 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800'}`}>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm font-black text-gray-700 dark:text-gray-300">الدرجة النهائية للاختبار:</span>
+                        <div className="flex items-baseline gap-1">
+                            <span className={`text-4xl font-black ${currentScore < (totalTestMaxScore * 0.5) ? 'text-red-700 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>{currentScore}</span>
+                            <span className="text-sm font-bold text-gray-400">/ {totalTestMaxScore}</span>
+                        </div>
+                      </div>
+                      {/* ملخص درجات المقاطع داخل النموذج فقط (وفي التقرير تظهر درجة الاختبار فقط) */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-black/10 dark:border-white/10">
+                        {Array.from({ length: requiredPassages }, (_, i) => {
+                          const pNum = i + 1;
+                          const g = getPassageGrade(pNum);
+                          const sc = roundTestScore(passageScoresMap[pNum] ?? passageMaxScore);
+                          return (
+                            <span
+                              key={pNum}
+                              className={`text-[11px] font-black px-2 py-0.5 rounded-lg border ${
+                                !g.completed
+                                  ? 'bg-white/80 dark:bg-gray-800/70 text-gray-500 dark:text-gray-400 border-gray-300 dark:border-gray-700'
+                                  : g.notMemorized || sc <= 0
+                                    ? 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+                                    : 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                              }`}
+                            >
+                              م{toArabicDigits(pNum)}: {g.notMemorized ? 'غير حافظ (٠)' : `${formatTestScoreAr(sc)}/${formatTestScoreAr(passageMaxScore)}`} {g.completed ? '✅' : ''}
+                            </span>
+                          );
+                        })}
                       </div>
                   </div>
+
+                  {!allPassagesCompleted && (
+                    <div className="px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs sm:text-sm font-black text-center">
+                      يجب إكمال تقييم جميع المقاطع وتعيين ✅ لكل مقطع ({toArabicDigits(completedPassages.length)} من {toArabicDigits(requiredPassages)}) لتفعيل زر حفظ النتيجة
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap justify-between items-center pt-4 border-t border-gray-100 dark:border-gray-700 gap-3">
                       <div className="flex gap-2">
@@ -1062,8 +1690,19 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
                       <button 
                           onClick={handleSave} 
-                          disabled={isSaving || saveSuccess}
-                          className={`px-8 py-3 text-sm font-black text-white rounded-xl shadow-lg transition-all flex items-center gap-2 ${saveSuccess ? 'bg-green-600' : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200 dark:shadow-none'} active:scale-95 disabled:scale-100`}
+                          disabled={isSaving || saveSuccess || !allPassagesCompleted}
+                          className={`px-8 py-3 text-sm font-black text-white rounded-xl shadow-lg transition-all flex items-center gap-2 ${
+                            saveSuccess
+                              ? 'bg-green-600'
+                              : !allPassagesCompleted
+                                ? 'bg-gray-400 dark:bg-gray-600 cursor-not-allowed opacity-70 shadow-none'
+                                : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200 dark:shadow-none active:scale-95'
+                          }`}
+                          title={
+                            allPassagesCompleted
+                              ? 'حفظ نتيجة الاختبار'
+                              : `أكمل تقييم المقاطع (${toArabicDigits(completedPassages.length)}/${toArabicDigits(requiredPassages)}) أولاً`
+                          }
                       >
                           {isSaving ? (
                               <>
@@ -1077,6 +1716,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
                               </>
                           ) : (
                               <>
+                                  {!allPassagesCompleted && <Lock className="w-4 h-4 shrink-0" />}
                                   {existingEvaluation ? "حفظ التعديلات" : "حفظ النتيجة"}
                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"/></svg>
                               </>
@@ -1131,30 +1771,39 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
         newPages={newPages}
         previousWeekPages={previousWeekPages}
         studentName={activeStudent?.name}
-        evalFath={testFath}
-        setEvalFath={setTestFath}
-        evalTashkeel={testTashkeel}
-        setEvalTashkeel={setTestTashkeel}
-        evalTajweed={testTajweed}
-        setEvalTajweed={setTestTajweed}
-        evalPassageChanges={testPassageChanges}
-        setEvalPassageChanges={setTestPassageChanges}
-        onReplaceActivePassageWithDeduction={handleReplacePassageWithDeduction}
+        evalFath={activeGrade.fath}
+        setEvalFath={setActiveFath}
+        evalTashkeel={activeGrade.tashkeel}
+        setEvalTashkeel={setActiveTashkeel}
+        evalTajweed={activeGrade.tajweed}
+        setEvalTajweed={setActiveTajweed}
         isTestMode={true}
-        testScore={testScore}
+        testScore={totalTestMaxScore}
         testDeductions={testDeductions}
         testPassagesText={activeStudentPassagesInfo?.passagesText}
-        testPassagesCount={activeStudentPassagesInfo?.requiredPassages}
+        testPassagesCount={requiredPassages}
         testTierLabel={activeStudentPassagesInfo?.tierLabel}
         completedPassages={completedPassages}
         onTogglePassage={togglePassage}
         activePassage={isSuggestedPassagesEnabled ? activePassageForMushaf : null}
         allPassages={isSuggestedPassagesEnabled ? suggestedPassages : []}
         onSelectPassage={(passage) => {
+          if (!isPassageUnlocked(passage.passageNumber)) return;
           openedSuggestedPassageRef.current = true;
+          setActivePassageNumber(passage.passageNumber);
           setActivePassageForMushaf(passage);
         }}
         onClearActivePassage={() => setActivePassageForMushaf(null)}
+        activePassageNumber={activePassageNumber}
+        onSelectPassageNumber={handleSelectPassageNumber}
+        passageMaxScore={passageMaxScore}
+        activePassageScore={activePassageScore}
+        activePassageNotMemorized={activeGrade.notMemorized}
+        activePassageExhausted={activePassageExhausted}
+        onTogglePassageNotMemorized={handleTogglePassageNotMemorized}
+        isPassageUnlocked={isPassageUnlocked}
+        totalTestScoreOverride={currentScore}
+        passageNotice={passageNotice}
     />
     </>
   );

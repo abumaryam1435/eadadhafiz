@@ -470,6 +470,19 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
   const juzPagesContainerRef = useRef<HTMLDivElement>(null);
   const sardBottomNavRef = useRef<HTMLDivElement>(null);
 
+  const isSurahOnlyJuz =
+    evalType !== EvaluationType.REVIEW &&
+    (selectedJuzForPages === 29 || selectedJuzForPages === 30);
+  const effectiveQuranSelectionTab: 'pages' | 'surahs' = isSurahOnlyJuz
+    ? 'surahs'
+    : quranSelectionTab;
+
+  useEffect(() => {
+    if (isSurahOnlyJuz) {
+      setQuranSelectionTab('surahs');
+    }
+  }, [isSurahOnlyJuz]);
+
   useEffect(() => {
     if (selectedJuzForPages) {
       const timer = setTimeout(() => {
@@ -3751,8 +3764,8 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                   </div>
                 )}
 
-                {/* توضيح المحفوظ سابقاً والمحفوظ قريباً في سطر واحد */}
-                <div className="flex items-center justify-center gap-2 sm:gap-3 py-1 px-2 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200 dark:border-gray-700 text-[10px] sm:text-xs font-bold whitespace-nowrap">
+                {/* توضيح المحفوظ سابقاً والمحفوظ قريباً والجزء المحفوظ جزئياً */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-3 py-1.5 px-2 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200 dark:border-gray-700 text-[10px] sm:text-xs font-bold">
                   <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200 px-2 py-0.5 rounded-md border border-emerald-400 dark:border-emerald-700">
                     <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block"></span>
                     {evalType === EvaluationType.REVIEW ? 'محفوظ قديم 🟢' : 'محفوظ سابقاً'}
@@ -3761,6 +3774,11 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                     <span className="w-2 h-2 rounded-full bg-[#8B4513] inline-block"></span>
                     {evalType === EvaluationType.REVIEW ? 'محفوظ جديد 🟤' : 'محفوظ قريباً'}
                   </span>
+                  {evalType !== EvaluationType.REVIEW && (
+                    <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-200 px-2 py-0.5 rounded-md border-2 border-dashed border-emerald-700 dark:border-emerald-400">
+                      جزء محفوظ جزئياً
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -3772,6 +3790,10 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                         const isFullySelected = juzPages.length > 0 && selectedInJuz === juzPages.length;
                         const isPartiallySelected = selectedInJuz > 0 && !isFullySelected;
                         const isCompleted = studentQuranHistory.allFullJuzs.has(juz);
+                        const memorizedPagesInJuz = juzPages.filter(
+                          p => studentQuranHistory.fullPages.has(p) || studentQuranHistory.partialPages.has(p)
+                        ).length;
+                        const hasPartialMemorization = !isCompleted && memorizedPagesInJuz > 0;
                         const isNowCompleted = completedJuzsFromSelection.includes(juz);
                         const isSelected = selectedJuzForPages === juz;
                         const isNewEvalsJuz = studentQuranHistory.newEvalsFullJuzs.has(juz);
@@ -3805,7 +3827,15 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                             juzStyle = 'bg-emerald-600 text-white border border-emerald-700 shadow-sm ring-2 ring-emerald-400 font-bold';
                             badgeText = 'مكتمل الآن ✓';
                           } else if (isSelected) {
-                            juzStyle = 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-300 dark:ring-indigo-500 font-bold';
+                            juzStyle = hasPartialMemorization
+                              ? 'bg-indigo-600 text-white border-2 border-dashed border-amber-300 shadow-md ring-2 ring-indigo-300 dark:ring-indigo-500 font-bold'
+                              : 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-300 dark:ring-indigo-500 font-bold';
+                            if (hasPartialMemorization) {
+                              badgeText = `${toArabicDigits(memorizedPagesInJuz)}/${toArabicDigits(juzPages.length)}`;
+                            }
+                          } else if (hasPartialMemorization) {
+                            juzStyle = 'bg-emerald-50/90 text-emerald-950 border-2 border-dashed border-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-400 font-bold shadow-2xs';
+                            badgeText = `${toArabicDigits(memorizedPagesInJuz)}/${toArabicDigits(juzPages.length)}`;
                           }
                         }
 
@@ -3818,10 +3848,24 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                             disabled={isDisabled}
                             onClick={() => {
                               if (!isDisabled) {
-                                setSelectedJuzForPages(isSelected ? null : juz);
+                                const nextJuz = isSelected ? null : juz;
+                                setSelectedJuzForPages(nextJuz);
+                                if (nextJuz && evalType !== EvaluationType.REVIEW) {
+                                  if (nextJuz === 29 || nextJuz === 30) {
+                                    setQuranSelectionTab('surahs');
+                                  } else if (selectedSurahIds.length === 0) {
+                                    setQuranSelectionTab('pages');
+                                  }
+                                }
                               }
                             }}
-                            title={isDisabled ? `جزء ${juz} (مكتمل الحفظ بالكامل مسبقاً)` : `جزء ${juz}`}
+                            title={
+                              isDisabled
+                                ? `جزء ${juz} (مكتمل الحفظ بالكامل مسبقاً)`
+                                : evalType !== EvaluationType.REVIEW && hasPartialMemorization
+                                  ? `جزء ${juz} (محفوظ منه ${toArabicDigits(memorizedPagesInJuz)} من ${toArabicDigits(juzPages.length)} صفحة)`
+                                  : `جزء ${juz}`
+                            }
                             className={`p-1.5 sm:p-2 rounded-xl text-xs font-black transition-all flex flex-col items-center justify-center min-h-[46px] sm:min-h-[50px] active:scale-95 cursor-pointer ${juzStyle}`}
                           >
                             <span className={`text-[11px] sm:text-xs font-black leading-tight ${isDisabled ? 'line-through decoration-white/70' : ''}`}>
@@ -3850,36 +3894,43 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                             </p>
                           </div>
                           
-                          {/* تبويب الصفحات والسور بتنسيق أنيق ومضبوط لشاشات الهاتف */}
-                          <div className="flex bg-gray-100 dark:bg-gray-900/90 p-1 rounded-xl border border-gray-200 dark:border-gray-700 shadow-inner gap-1 self-stretch sm:self-auto">
-                            <button
-                              type="button"
-                              onClick={() => setQuranSelectionTab('pages')}
-                              className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer ${
-                                quranSelectionTab === 'pages'
-                                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-xs font-black ring-1 ring-emerald-300 dark:ring-emerald-600'
-                                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-gray-800'
-                              }`}
-                            >
-                              <span className="text-xs">📄</span>
-                              <span>الصفحات</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setQuranSelectionTab('surahs')}
-                              className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer ${
-                                quranSelectionTab === 'surahs'
-                                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-xs font-black ring-1 ring-indigo-300 dark:ring-indigo-600'
-                                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-gray-800'
-                              }`}
-                            >
+                          {/* تبويب الصفحات والسور: في جزأي 29 و 30 (وضع الحفظ) يُعرض خيار السور فقط */}
+                          {isSurahOnlyJuz ? (
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-xs font-black shadow-xs ring-1 ring-indigo-300 dark:ring-indigo-600">
                               <span className="text-xs">📜</span>
-                              <span>السور</span>
-                            </button>
-                          </div>
+                              <span>اختيار السور (سورة أو أكثر)</span>
+                            </div>
+                          ) : (
+                            <div className="flex bg-gray-100 dark:bg-gray-900/90 p-1 rounded-xl border border-gray-200 dark:border-gray-700 shadow-inner gap-1 self-stretch sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => setQuranSelectionTab('pages')}
+                                className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer ${
+                                  effectiveQuranSelectionTab === 'pages'
+                                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-xs font-black ring-1 ring-emerald-300 dark:ring-emerald-600'
+                                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-gray-800'
+                                }`}
+                              >
+                                <span className="text-xs">📄</span>
+                                <span>الصفحات</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQuranSelectionTab('surahs')}
+                                className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer ${
+                                  effectiveQuranSelectionTab === 'surahs'
+                                    ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-xs font-black ring-1 ring-indigo-300 dark:ring-indigo-600'
+                                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 hover:bg-white/60 dark:hover:bg-gray-800'
+                                }`}
+                              >
+                                <span className="text-xs">📜</span>
+                                <span>السور</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
 
-                        {quranSelectionTab === 'pages' && (
+                        {effectiveQuranSelectionTab === 'pages' && (
                           <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
                             {juzPagesMap[selectedJuzForPages]?.map(page => {
                               const hist = getPageHistory(page);
@@ -3953,8 +4004,8 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({ teacherId, onFor
                           </div>
                         )}
 
-                        {quranSelectionTab === 'surahs' && (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                        {effectiveQuranSelectionTab === 'surahs' && (
+                          <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 ${isSurahOnlyJuz ? 'max-h-72' : 'max-h-60'} overflow-y-auto pr-1 custom-scrollbar`}>
                             {juzSurahsMap[selectedJuzForPages]?.length > 0 ? (
                               juzSurahsMap[selectedJuzForPages].map(sId => {
                                 const name = surahNames[sId];

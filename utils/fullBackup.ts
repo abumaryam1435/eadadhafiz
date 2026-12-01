@@ -113,6 +113,14 @@ const applyCommonStyles = (ws: any, headers: string[]) => {
   }
 };
 
+const ensureAppNameInBackupFileName = (fileName: string): string => {
+  const clean = (fileName || "نسخة_احتياطية").trim();
+  if (clean.includes("إعداد حافظ") || clean.includes("إعداد_حافظ")) {
+    return clean;
+  }
+  return `${clean}_إعداد_حافظ`;
+};
+
 export const exportFullBackup = (data: FullBackupData, fileName: string) => {
   const wb = XLSX.utils.book_new();
 
@@ -525,7 +533,7 @@ export const exportFullBackup = (data: FullBackupData, fileName: string) => {
     XLSX.utils.book_append_sheet(wb, wsTests, "NewStudentTests");
   }
 
-  XLSX.writeFile(wb, `${fileName}.xlsx`);
+  XLSX.writeFile(wb, `${ensureAppNameInBackupFileName(fileName)}.xlsx`);
 };
 
 export const importFullBackup = (file: File): Promise<FullBackupData> => {
@@ -1004,7 +1012,7 @@ export const exportFullBackupJson = (data: FullBackupData, fileName: string) => 
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${fileName}.json`;
+  link.download = `${ensureAppNameInBackupFileName(fileName)}.json`;
   link.click();
   URL.revokeObjectURL(url);
 };

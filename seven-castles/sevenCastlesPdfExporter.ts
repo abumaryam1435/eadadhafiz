@@ -17,10 +17,10 @@ import {
 } from './utils/html2canvasUtils';
 import { cleanTaskGroupLabel, parsePdfCustomTask } from './utils/taskLabelHelpers';
 
-export type SevenCastlesPdfStyle = 'castle_towers' | 'standard';
+export type SevenCastlesPdfStyle = 'castle_towers' | 'standard' | 'standard_booklet';
 
 export interface SevenCastlesPdfOptions {
-  /** 'castle_towers' = ملف الأبراج الأفقي (A4 Landscape), 'standard' = الجدول العادي العمودي (A4 Portrait) */
+  /** 'standard' = الجدول العادي العمودي (A4 Portrait), 'standard_booklet' = كتيب عربي للطباعة على وجهين (A4 Landscape), 'castle_towers' = ملف الأبراج الأفقي (A4 Landscape) */
   style?: SevenCastlesPdfStyle;
   /** رابط شعار التطبيق (يظهر في أول صفحة من ملف الـ PDF) */
   logoUrl?: string;
@@ -411,7 +411,9 @@ export async function generateSevenCastlesPdf(
   plan: SevenCastlesPlan,
   options: SevenCastlesPdfOptions = {}
 ): Promise<GeneratedSevenCastlesPdf> {
-  const isCastleTowerStyle = (options.style || 'castle_towers') === 'castle_towers';
+  const style: SevenCastlesPdfStyle = options.style || 'standard';
+  const isCastleTowerStyle = style === 'castle_towers';
+  const isBookletStyle = style === 'standard_booklet';
   const appName = options.appName?.trim() || 'برنامج متابعة الحفظ';
   const appSafe = escapeHtml(appName);
   const studentName = plan.studentName?.trim() || 'الطالب';
@@ -426,9 +428,10 @@ export async function generateSevenCastlesPdf(
   const targetHeight = isCastleTowerStyle ? 794 : 1123;
   const pageBgColor = isCastleTowerStyle ? '#FFFDF9' : '#FDFBF7';
 
-  const pdf = isCastleTowerStyle
-    ? new jsPDF('l', 'mm', 'a4')
-    : new jsPDF('p', 'mm', 'a4');
+  const pdf =
+    isCastleTowerStyle || isBookletStyle
+      ? new jsPDF('l', 'mm', 'a4')
+      : new jsPDF('p', 'mm', 'a4');
 
   const tempContainer = createPdfCaptureContainer(
     targetWidth,
@@ -1001,38 +1004,139 @@ export async function generateSevenCastlesPdf(
     // Fast single-page-at-a-time capture (scale 2 + JPEG 0.92, zero blank pages)
     const pdfWidth = pdf.internal.pageSize.getWidth();
     const pdfHeight = pdf.internal.pageSize.getHeight();
-    let addedPages = 0;
 
-    for (let i = 0; i < pageElements.length; i++) {
-      const msg =
-        i === 0
-          ? `جاري معالجة صفحة الغلاف للطالب ${studentName}...`
-          : i === 1
-            ? `جاري معالجة جدول مقادير القلاع السبع...`
-            : `جاري معالجة الأسبوع ${i - 1} من ${chunks.length}...`;
-      options.onProgress?.(msg, i + 1, pageElements.length);
+    if (isBookletStyle) {
+      // Capture every standard portrait page first, then impose onto A4 Landscape sheets
+      // in Arabic RTL saddle-stitch booklet order (ready for direct duplex short-edge printing).
+      const capturedImages: string[] = [];
+      for (let i = 0; i < pageElements.length; i++) {
+        const msg =
+          i === 0
+            ? `جاري معالجة صفحة الغلاف للكتيب (${studentName})...`
+            : i === 1
+              ? `جاري معالجة جدول مقادير القلاع السبع...`
+              : `جاري معالجة الأسبوع ${i - 1} من ${chunks.length}...`;
+        options.onProgress?.(msg, i + 1, pageElements.length + 1);
 
-      const pageEl = pageElements[i];
-      if (!pageEl || !pageEl.innerHTML.trim()) continue;
+        const pageEl = pageElements[i];
+        if (!pageEl || !pageEl.innerHTML.trim()) continue;
 
-      const imgData = await capturePageElementToJpeg(pageEl, {
-        tempContainer,
-        targetWidth,
-        targetHeight,
-        backgroundColor: pageBgColor,
-        scale: 2,
-        jpegQuality: 0.92,
-      });
-
-      if (addedPages > 0) {
-        pdf.addPage('a4', isCastleTowerStyle ? 'l' : 'p');
+        const imgData = await capturePageElementToJpeg(pageEl, {
+          tempContainer,
+          targetWidth,
+          targetHeight,
+          backgroundColor: pageBgColor,
+          scale: 2,
+          jpegQuality: 0.92,
+        });
+        capturedImages.push(imgData);
       }
 
-      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'FAST');
-      addedPages++;
+      options.onProgress?.(
+        'جاري ترتيب صفحات الكتيب العربي للطباعة على وجهين...',
+        pageElements.length + 1,
+        pageElements.length + 1
+      );
+
+      const totalPages = capturedImages.length;
+      const totalSlots = Math.max(4, Math.ceil(totalPages / 4) * 4);
+      const sheetCount = totalSlots / 4;
+      const halfWidth = pdfWidth / 2; // 148.5mm (exact A5 portrait aspect ratio 1:√2)
+
+      const renderBookletSpread = (
+        leftZeroBasedIdx: number,
+        rightZeroBasedIdx: number,
+        isFirstSpread: boolean
+      ) => {
+        if (!isFirstSpread) {
+          pdf.addPage('a4', 'l');
+        }
+        // Seamless cream paper background (especially for any trailing blank padding pages)
+        pdf.setFillColor(253, 251, 247);
+        pdf.rect(0, 0, pdfWidth, pdfHeight, 'F');
+
+        const leftImg =
+          leftZeroBasedIdx >= 0 && leftZeroBasedIdx < totalPages
+            ? capturedImages[leftZeroBasedIdx]
+            : null;
+        const rightImg =
+          rightZeroBasedIdx >= 0 && rightZeroBasedIdx < totalPages
+            ? capturedImages[rightZeroBasedIdx]
+            : null;
+
+        if (leftImg) {
+          pdf.addImage(leftImg, 'JPEG', 0, 0, halfWidth, pdfHeight, undefined, 'FAST');
+        }
+        if (rightImg) {
+          pdf.addImage(rightImg, 'JPEG', halfWidth, 0, halfWidth, pdfHeight, undefined, 'FAST');
+        }
+
+        // Subtle vertical center fold/staple guide line
+        pdf.setDrawColor(209, 213, 219);
+        pdf.setLineWidth(0.2);
+        pdf.setLineDashPattern([2, 2], 0);
+        pdf.line(halfWidth, 3, halfWidth, pdfHeight - 3);
+        pdf.setLineDashPattern([], 0);
+      };
+
+      // Arabic RTL Booklet Imposition (spine on the RIGHT when folded):
+      // For P = 8 (2 physical sheets):
+      //   Sheet 1 Front: [Left: 1 | Right: 8]
+      //   Sheet 1 Back : [Left: 7 | Right: 2]
+      //   Sheet 2 Front: [Left: 3 | Right: 6]
+      //   Sheet 2 Back : [Left: 5 | Right: 4]
+      let spreadCounter = 0;
+      for (let s = 0; s < sheetCount; s++) {
+        // Sheet Front (outside)
+        const frontLeftIdx = 2 * s; // 1-based: 2s + 1 (e.g., 1, 3, 5...)
+        const frontRightIdx = totalSlots - 1 - 2 * s; // 1-based: P - 2s (e.g., 8, 6...)
+        renderBookletSpread(frontLeftIdx, frontRightIdx, spreadCounter === 0);
+        spreadCounter++;
+
+        // Sheet Back (inside — flip horizontally / short edge)
+        const backLeftIdx = totalSlots - 2 - 2 * s; // 1-based: P - 2s - 1 (e.g., 7, 5...)
+        const backRightIdx = 2 * s + 1; // 1-based: 2s + 2 (e.g., 2, 4, 6...)
+        renderBookletSpread(backLeftIdx, backRightIdx, false);
+        spreadCounter++;
+      }
+    } else {
+      let addedPages = 0;
+
+      for (let i = 0; i < pageElements.length; i++) {
+        const msg =
+          i === 0
+            ? `جاري معالجة صفحة الغلاف للطالب ${studentName}...`
+            : i === 1
+              ? `جاري معالجة جدول مقادير القلاع السبع...`
+              : `جاري معالجة الأسبوع ${i - 1} من ${chunks.length}...`;
+        options.onProgress?.(msg, i + 1, pageElements.length);
+
+        const pageEl = pageElements[i];
+        if (!pageEl || !pageEl.innerHTML.trim()) continue;
+
+        const imgData = await capturePageElementToJpeg(pageEl, {
+          tempContainer,
+          targetWidth,
+          targetHeight,
+          backgroundColor: pageBgColor,
+          scale: 2,
+          jpegQuality: 0.92,
+        });
+
+        if (addedPages > 0) {
+          pdf.addPage('a4', isCastleTowerStyle ? 'l' : 'p');
+        }
+
+        pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'FAST');
+        addedPages++;
+      }
     }
 
-    const prefix = isCastleTowerStyle ? 'أبراج_القلاع_السبع' : 'خطة_القلاع_السبع';
+    const prefix = isCastleTowerStyle
+      ? 'أبراج_القلاع_السبع'
+      : isBookletStyle
+        ? 'كتيب_القلاع_السبع'
+        : 'خطة_القلاع_السبع';
     const fileName = `${prefix}_${sanitizeFilePart(studentName)}.pdf`;
     const blob = pdf.output('blob');
     const file = new File([blob], fileName, { type: 'application/pdf' });

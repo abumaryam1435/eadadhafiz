@@ -52,15 +52,19 @@ import { buildStudentTasksShareUrl } from '../seven-castles/sevenCastlesLink';
 const SHARED_SETTINGS_STORAGE_KEY = 'seven_castles_shared_settings_v3';
 const STUDENT_CONFIGS_STORAGE_KEY = 'seven_castles_student_configs_v2';
 
+const ALLOWED_DAILY_AMOUNTS = new Set<DailyAmount>([
+  DailyAmount.QUARTER_PAGE,
+  DailyAmount.HALF_PAGE,
+  DailyAmount.ONE_PAGE,
+  DailyAmount.TWO_PAGES,
+  DailyAmount.JUZ_PER_PLAN,
+]);
+
 const QUICK_DAILY_AMOUNT_OPTIONS: { id: DailyAmount; label: string; shortLabel: string }[] = [
   { id: DailyAmount.QUARTER_PAGE, label: 'ربع صفحة', shortLabel: 'ربع صفحة' },
   { id: DailyAmount.HALF_PAGE, label: 'نصف صفحة', shortLabel: 'نصف صفحة' },
   { id: DailyAmount.ONE_PAGE, label: 'صفحة واحدة', shortLabel: 'صفحة واحدة' },
   { id: DailyAmount.TWO_PAGES, label: 'صفحتان', shortLabel: 'صفحتان' },
-  { id: DailyAmount.QUARTER_HIZB, label: 'ربع حزب', shortLabel: 'ربع حزب' },
-  { id: DailyAmount.THREE_PAGES, label: '3 صفحات', shortLabel: '3 صفحات' },
-  { id: DailyAmount.FOUR_PAGES, label: '4 صفحات', shortLabel: '4 صفحات' },
-  { id: DailyAmount.FIVE_PAGES, label: '5 صفحات', shortLabel: '5 صفحات' },
   {
     id: DailyAmount.JUZ_PER_PLAN,
     label: 'جزء لكل خطة (الأجزاء ٢٨، ٢٩، ٣٠)',
@@ -140,7 +144,10 @@ function loadSharedSettings(): SevenCastlesSharedSettings {
         typeof parsed.weeklyReviewRepetitions === 'number' && parsed.weeklyReviewRepetitions >= 1
           ? parsed.weeklyReviewRepetitions
           : 3,
-      pdfStyle: parsed.pdfStyle === 'castle_towers' ? 'castle_towers' : 'standard',
+      pdfStyle:
+        parsed.pdfStyle === 'castle_towers' || parsed.pdfStyle === 'standard_booklet'
+          ? parsed.pdfStyle
+          : 'standard',
     };
   } catch {
     return defaults;
@@ -150,7 +157,20 @@ function loadSharedSettings(): SevenCastlesSharedSettings {
 function loadSavedStudentConfigs(): Record<number, StudentSevenCastlesConfig> {
   try {
     const raw = localStorage.getItem(STUDENT_CONFIGS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<number, StudentSevenCastlesConfig>;
+    const sanitized: Record<number, StudentSevenCastlesConfig> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object') {
+        sanitized[Number(k)] = {
+          ...v,
+          dailyAmount: ALLOWED_DAILY_AMOUNTS.has(v.dailyAmount)
+            ? v.dailyAmount
+            : DailyAmount.QUARTER_PAGE,
+        };
+      }
+    }
+    return sanitized;
   } catch {
     return {};
   }
@@ -514,15 +534,28 @@ export const SevenCastlesPlansTab: React.FC = () => {
         ? 29
         : current.juzNumber;
     const range = JUZ_PAGES[nextJuz];
+    const isNextJuz29Or30 = nextJuz === 29 || nextJuz === 30;
+    const nextDescending =
+      val === DailyAmount.JUZ_PER_PLAN
+        ? isNextJuz29Or30
+        : current.dailyAmount === DailyAmount.JUZ_PER_PLAN && !isNextJuz29Or30
+          ? false
+          : current.isSevenCastlesDescending;
+    const nextStartMode: 'juz' | 'page' =
+      val === DailyAmount.JUZ_PER_PLAN
+        ? 'juz'
+        : current.dailyAmount === DailyAmount.JUZ_PER_PLAN && !isNextJuz29Or30
+          ? 'page'
+          : current.sevenCastlesStartMode;
     updateStudentConfig(student.id, {
       ...current,
       dailyAmount: val,
-      sevenCastlesStartMode:
-        val === DailyAmount.JUZ_PER_PLAN ? 'juz' : current.sevenCastlesStartMode,
+      sevenCastlesStartMode: nextStartMode,
+      isSevenCastlesDescending: nextDescending,
       juzNumber: nextJuz,
       startPage:
         val === DailyAmount.JUZ_PER_PLAN && range
-          ? current.isSevenCastlesDescending
+          ? nextDescending
             ? range.end
             : range.start
           : current.startPage,
@@ -552,19 +585,16 @@ export const SevenCastlesPlansTab: React.FC = () => {
       current.juzNumber === prevSuggested.juzNumber;
 
     if (isUsingAutoStart) {
-      const nextSuggested = suggestStartForStudent(oldPages, isDescending);
+      const smartDefault = !isDescending ? suggestSmartDefaultPlanStart(oldPages) : null;
+      const nextSuggested =
+        smartDefault && !smartDefault.isSevenCastlesDescending
+          ? { startPage: smartDefault.startPage, juzNumber: smartDefault.juzNumber }
+          : suggestStartForStudent(oldPages, isDescending);
       const nextRange = JUZ_PAGES[nextSuggested.juzNumber];
-      const isLastThreeJuz =
-        nextSuggested.juzNumber === 28 ||
-        nextSuggested.juzNumber === 29 ||
-        nextSuggested.juzNumber === 30;
+      const isJuz29Or30 =
+        nextSuggested.juzNumber === 29 || nextSuggested.juzNumber === 30;
       const shouldUseJuzPerPlan =
-        isLastThreeJuz && current.dailyAmount === DailyAmount.QUARTER_PAGE;
-      const startsAtBoundary =
-        !!nextRange &&
-        (isDescending
-          ? nextSuggested.startPage === nextRange.end
-          : nextSuggested.startPage === nextRange.start);
+        isJuz29Or30 && isDescending && current.dailyAmount === DailyAmount.QUARTER_PAGE;
       updateStudentConfig(student.id, {
         ...current,
         dailyAmount: shouldUseJuzPerPlan ? DailyAmount.JUZ_PER_PLAN : current.dailyAmount,
@@ -572,12 +602,9 @@ export const SevenCastlesPlansTab: React.FC = () => {
         juzNumber: nextSuggested.juzNumber,
         startPage:
           shouldUseJuzPerPlan && nextRange
-            ? isDescending
-              ? nextRange.end
-              : nextRange.start
+            ? nextRange.end
             : nextSuggested.startPage,
-        sevenCastlesStartMode:
-          shouldUseJuzPerPlan || startsAtBoundary ? 'juz' : 'page',
+        sevenCastlesStartMode: shouldUseJuzPerPlan ? 'juz' : 'page',
       });
       return;
     }
@@ -620,13 +647,22 @@ export const SevenCastlesPlansTab: React.FC = () => {
   const handleQuickJuzChange = (student: Student, juzNum: number) => {
     const current = getEffectiveConfig(student);
     const range = JUZ_PAGES[juzNum];
+    const isJuz29Or30 = juzNum === 29 || juzNum === 30;
+    const nextDescending = isJuz29Or30 ? true : false;
+    const nextDailyAmount = isJuz29Or30
+      ? DailyAmount.JUZ_PER_PLAN
+      : current.dailyAmount === DailyAmount.JUZ_PER_PLAN && juzNum < 28
+        ? DailyAmount.QUARTER_PAGE
+        : current.dailyAmount;
     const nextStartPage = range
-      ? current.isSevenCastlesDescending
+      ? nextDescending
         ? range.end
         : range.start
       : current.startPage;
     updateStudentConfig(student.id, {
       ...current,
+      dailyAmount: nextDailyAmount,
+      isSevenCastlesDescending: nextDescending,
       sevenCastlesStartMode: 'juz',
       juzNumber: juzNum,
       startPage: nextStartPage,

@@ -183,8 +183,20 @@ export interface Evaluation {
   testPassageChanges?: number;
   testTotalScore?: number;
   testMaxScore?: number;
+  testPassagesDetails?: TestPassageGrade[];
   evalStatus?: string;
   updatedAt: number;
+}
+
+export interface TestPassageGrade {
+  passageNumber: number;
+  fath: number;
+  tashkeel: number;
+  tajweed: number;
+  notMemorized: boolean;
+  completed: boolean;
+  score: number;
+  maxScore: number;
 }
 
 export interface MaghribAttendance {

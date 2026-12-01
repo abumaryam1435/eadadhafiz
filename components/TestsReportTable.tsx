@@ -1154,7 +1154,7 @@ export const TestsReportTable: React.FC = () => {
     { key: 'testFathErrors', label: 'أخطاء الفتح' },
     { key: 'testTashkeelErrors', label: 'أخطاء التشكيل' },
     { key: 'testTajweedErrors', label: 'أخطاء التجويد' },
-    { key: 'testPassageChanges', label: 'تغيير المقطع' },
+    { key: 'testPassageChanges', label: 'غير حافظ' },
     { key: 'testTotalScore', label: 'درجة الاختبار' },
     { key: 'isAlAmeenStr', label: 'من الأمين؟' },
     { key: 'isFromIbriStr', label: 'من جامع عبري؟' },

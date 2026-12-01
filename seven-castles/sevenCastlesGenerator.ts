@@ -210,7 +210,7 @@ export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
   if (uniquePages.length === 0) {
     return {
       dailyAmount: DailyAmount.QUARTER_PAGE,
-      sevenCastlesStartMode: 'juz',
+      sevenCastlesStartMode: 'page',
       juzNumber: 1,
       startPage: 1,
       isSevenCastlesDescending: false,
@@ -236,26 +236,26 @@ export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
     return 604;
   };
 
-  let isDescending = false;
+  let preferEndSide = false;
   const firstRange = ranges[0];
   const lastRange = ranges[ranges.length - 1];
 
   if (firstRange.start > 302) {
     // Only memorized in the second half / end of the Mushaf
-    isDescending = true;
+    preferEndSide = true;
   } else if (lastRange.end <= 302) {
     // Only memorized in the first half / beginning of the Mushaf
-    isDescending = false;
+    preferEndSide = false;
   } else if (ranges.length === 1) {
     // Single contiguous block crossing the midpoint
     if (firstRange.start <= 2 && lastRange.end < 604) {
-      isDescending = false;
+      preferEndSide = false;
     } else if (lastRange.end >= 603 && firstRange.start > 2) {
-      isDescending = true;
+      preferEndSide = true;
     } else {
       const startHalfCount = uniquePages.filter((p) => p <= 302).length;
       const endHalfCount = uniquePages.length - startHalfCount;
-      isDescending = endHalfCount > startHalfCount;
+      preferEndSide = endHalfCount > startHalfCount;
     }
   } else {
     // Multiple ranges spanning both beginning and end of the Mushaf:
@@ -277,40 +277,46 @@ export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
     for (let i = splitIdx + 1; i < ranges.length; i++) {
       fromEndCount += ranges[i].end - ranges[i].start + 1;
     }
-    isDescending = fromEndCount > fromStartCount;
+    preferEndSide = fromEndCount > fromStartCount;
   }
 
-  const rawStartPage = isDescending
+  const rawStartPage = preferEndSide
     ? findFirstUnmemorizedDescending()
     : findFirstUnmemorizedAscending();
   const juzNumber = getJuzForPage(rawStartPage);
-  const isLastThreeJuz = juzNumber === 28 || juzNumber === 29 || juzNumber === 30;
   const juzRange = JUZ_PAGES[juzNumber];
 
-  if (isLastThreeJuz) {
+  // للأجزاء 29 و 30: الافتراضي تنازلي ومقدار الحفظ "جزء لكل خطة"
+  if (juzNumber === 29 || juzNumber === 30) {
     return {
       dailyAmount: DailyAmount.JUZ_PER_PLAN,
       sevenCastlesStartMode: 'juz',
       juzNumber,
-      startPage: juzRange
-        ? isDescending
-          ? juzRange.end
-          : juzRange.start
-        : rawStartPage,
-      isSevenCastlesDescending: isDescending,
+      startPage: juzRange ? juzRange.end : rawStartPage,
+      isSevenCastlesDescending: true,
     };
   }
 
-  const startsAtJuzBoundary =
-    !!juzRange &&
-    (isDescending ? rawStartPage === juzRange.end : rawStartPage === juzRange.start);
+  // لبقية الأجزاء (1 - 28): الافتراضي تصاعدي وبالصفحات ومقدار الحفظ ربع صفحة
+  let ascendingStartPage = rawStartPage;
+  if (preferEndSide && juzRange) {
+    // عند الوصول إلى جزء في النصف الآخر من جهة النهاية، نبدأ تصاعدياً من أول صفحة غير محفوظة في ذلك الجزء
+    let foundInJuz: number | null = null;
+    for (let p = juzRange.start; p <= juzRange.end; p++) {
+      if (!oldSet.has(p)) {
+        foundInJuz = p;
+        break;
+      }
+    }
+    ascendingStartPage = foundInJuz ?? juzRange.start;
+  }
 
   return {
     dailyAmount: DailyAmount.QUARTER_PAGE,
-    sevenCastlesStartMode: startsAtJuzBoundary ? 'juz' : 'page',
-    juzNumber,
-    startPage: rawStartPage,
-    isSevenCastlesDescending: isDescending,
+    sevenCastlesStartMode: 'page',
+    juzNumber: getJuzForPage(ascendingStartPage),
+    startPage: ascendingStartPage,
+    isSevenCastlesDescending: false,
   };
 }
 
@@ -356,7 +362,13 @@ export function createStudentSevenCastlesPlan(params: {
 
   if (startMode === 'juz' && JUZ_PAGES[juzNum]) {
     startPage = isDesc ? JUZ_PAGES[juzNum].end : JUZ_PAGES[juzNum].start;
-    endPage = isDesc ? JUZ_PAGES[juzNum].start : JUZ_PAGES[juzNum].end;
+    endPage = isJuzPerPlan
+      ? isDesc
+        ? JUZ_PAGES[juzNum].start
+        : JUZ_PAGES[juzNum].end
+      : isDesc
+        ? 1
+        : 604;
   } else {
     juzNum = getJuzForPage(startPage);
   }
@@ -722,87 +734,137 @@ export function formatUnitsTitle(
     return verseRangeText ? `من ${firstLabel} إلى ${lastLabel} (${verseRangeText})` : `${firstLabel} إلى ${lastLabel}`;
   }
 
-  const parsed = unitsToFormat.map((u) => parseUnit(u));
-  const allPages = [...new Set(unitsToFormat.flatMap((u) => u.pages))].sort((a, b) => a - b);
-  const validParsed = parsed.filter((p) => p.page > 0);
+  const formatContiguousGroup = (
+    group: { title: string; pages: number[]; verseRanges?: VerseRange[]; isSurahUnit?: boolean }[]
+  ): string => {
+    const parsed = group.map((u) => parseUnit(u));
+    const allPages = [...new Set(group.flatMap((u) => u.pages))].sort((a, b) => a - b);
+    const validParsed = parsed.filter((p) => p.page > 0);
 
-  let allQuarters = validParsed.length > 0 && validParsed.every((p) => p.type === 'quarter');
-  let allHalves = validParsed.length > 0 && validParsed.every((p) => p.type === 'half');
-  let allFullPages = validParsed.length > 0 && validParsed.every((p) => p.type === 'full');
+    let allQuarters = validParsed.length > 0 && validParsed.every((p) => p.type === 'quarter');
+    let allHalves = validParsed.length > 0 && validParsed.every((p) => p.type === 'half');
+    let allFullPages = validParsed.length > 0 && validParsed.every((p) => p.type === 'full');
 
-  const hasFewVersesForSplit = allPages.some((p) => {
-    const ranges = getVerseRangeForPage(p);
-    let total = 0;
-    ranges.forEach((r) => {
-      total += r.end - r.start + 1;
+    const hasFewVersesForSplit = allPages.some((p) => {
+      const ranges = getVerseRangeForPage(p);
+      let total = 0;
+      ranges.forEach((r) => {
+        total += r.end - r.start + 1;
+      });
+      if (allQuarters) return total < 4;
+      if (allHalves) return total < 2;
+      return total <= 2;
     });
-    if (allQuarters) return total < 4;
-    if (allHalves) return total < 2;
-    return total <= 2;
-  });
 
-  if (!hasFewVersesForSplit && (allQuarters || allHalves)) {
-    allQuarters = false;
-    allHalves = false;
-    allFullPages = true;
-  }
-
-  const minPage = allPages[0];
-  const maxPage = allPages[allPages.length - 1];
-  let sectionDesc = '';
-
-  if (allQuarters) {
-    const quarterWords: Record<number, string> = {
-      1: 'الربع الأول',
-      2: 'الربع الثاني',
-      3: 'الربع الثالث',
-      4: 'الربع الرابع',
-    };
-    if (minPage === maxPage) {
-      const idxs = validParsed.map((p) => p.index).sort((a, b) => a - b);
-      const startQ = idxs[0];
-      const endQ = idxs[idxs.length - 1];
-      if (startQ === 1 && endQ === 4) sectionDesc = `ص ${minPage}`;
-      else if (startQ === endQ) sectionDesc = `ص ${minPage} ${quarterWords[startQ]}`;
-      else sectionDesc = `ص ${minPage} ${quarterWords[startQ]} إلى ${quarterWords[endQ]}`;
-    } else {
-      const startPageUnits = validParsed.filter((p) => p.page === minPage).sort((a, b) => a.index - b.index);
-      const endPageUnits = validParsed.filter((p) => p.page === maxPage).sort((a, b) => a.index - b.index);
-      const startQ = startPageUnits[0]?.index || 1;
-      const endQ = endPageUnits[endPageUnits.length - 1]?.index || 4;
-      sectionDesc = `من ص ${minPage} ${quarterWords[startQ]} إلى ص ${maxPage} ${quarterWords[endQ]}`;
+    if (!hasFewVersesForSplit && (allQuarters || allHalves)) {
+      allQuarters = false;
+      allHalves = false;
+      allFullPages = true;
     }
-  } else if (allHalves) {
-    const halfWords: Record<number, string> = { 1: 'النصف الأول', 2: 'النصف الثاني' };
-    if (minPage === maxPage) {
-      const idxs = validParsed.map((p) => p.index).sort((a, b) => a - b);
-      const startH = idxs[0];
-      const endH = idxs[idxs.length - 1];
-      if (startH === 1 && endH === 2) sectionDesc = `ص ${minPage}`;
-      else if (startH === endH) sectionDesc = `ص ${minPage} ${halfWords[startH]}`;
-      else sectionDesc = `ص ${minPage} ${halfWords[startH]} إلى ${halfWords[endH]}`;
-    } else {
-      const startPageUnits = validParsed.filter((p) => p.page === minPage).sort((a, b) => a.index - b.index);
-      const endPageUnits = validParsed.filter((p) => p.page === maxPage).sort((a, b) => a.index - b.index);
-      const startH = startPageUnits[0]?.index || 1;
-      const endH = endPageUnits[endPageUnits.length - 1]?.index || 2;
-      sectionDesc = `من ص ${minPage} ${halfWords[startH]} إلى ص ${maxPage} ${halfWords[endH]}`;
+
+    const minPage = allPages[0];
+    const maxPage = allPages[allPages.length - 1];
+    let sectionDesc = '';
+
+    if (allQuarters) {
+      const quarterWords: Record<number, string> = {
+        1: 'الربع الأول',
+        2: 'الربع الثاني',
+        3: 'الربع الثالث',
+        4: 'الربع الرابع',
+      };
+      if (minPage === maxPage) {
+        const idxs = validParsed.map((p) => p.index).sort((a, b) => a - b);
+        const startQ = idxs[0];
+        const endQ = idxs[idxs.length - 1];
+        if (startQ === 1 && endQ === 4) sectionDesc = `ص ${minPage}`;
+        else if (startQ === endQ) sectionDesc = `ص ${minPage} ${quarterWords[startQ]}`;
+        else sectionDesc = `ص ${minPage} ${quarterWords[startQ]} إلى ${quarterWords[endQ]}`;
+      } else {
+        const startPageUnits = validParsed.filter((p) => p.page === minPage).sort((a, b) => a.index - b.index);
+        const endPageUnits = validParsed.filter((p) => p.page === maxPage).sort((a, b) => a.index - b.index);
+        const startQ = startPageUnits[0]?.index || 1;
+        const endQ = endPageUnits[endPageUnits.length - 1]?.index || 4;
+        sectionDesc = `من ص ${minPage} ${quarterWords[startQ]} إلى ص ${maxPage} ${quarterWords[endQ]}`;
+      }
+    } else if (allHalves) {
+      const halfWords: Record<number, string> = { 1: 'النصف الأول', 2: 'النصف الثاني' };
+      if (minPage === maxPage) {
+        const idxs = validParsed.map((p) => p.index).sort((a, b) => a - b);
+        const startH = idxs[0];
+        const endH = idxs[idxs.length - 1];
+        if (startH === 1 && endH === 2) sectionDesc = `ص ${minPage}`;
+        else if (startH === endH) sectionDesc = `ص ${minPage} ${halfWords[startH]}`;
+        else sectionDesc = `ص ${minPage} ${halfWords[startH]} إلى ${halfWords[endH]}`;
+      } else {
+        const startPageUnits = validParsed.filter((p) => p.page === minPage).sort((a, b) => a.index - b.index);
+        const endPageUnits = validParsed.filter((p) => p.page === maxPage).sort((a, b) => a.index - b.index);
+        const startH = startPageUnits[0]?.index || 1;
+        const endH = endPageUnits[endPageUnits.length - 1]?.index || 2;
+        sectionDesc = `من ص ${minPage} ${halfWords[startH]} إلى ص ${maxPage} ${halfWords[endH]}`;
+      }
+    } else if (allFullPages || allPages.length > 0) {
+      sectionDesc = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage} إلى ${maxPage}`;
     }
-  } else if (allFullPages || allPages.length > 0) {
-    sectionDesc = minPage === maxPage ? `ص ${minPage}` : `ص ${minPage} إلى ${maxPage}`;
+
+    const allVerses: VerseRange[] = [];
+    for (const u of group) {
+      allVerses.push(...getVerseRangesForUnit(u));
+    }
+    const verseRangeText = formatVerseDescription(allVerses);
+
+    if (sectionDesc) {
+      return verseRangeText ? `${sectionDesc} (${verseRangeText})` : sectionDesc;
+    }
+    if (verseRangeText) return verseRangeText;
+    return group.map((u) => u.title).join(' و ');
+  };
+
+  // Split into contiguous page runs so jumping across Juzes (e.g. Juz 28 p.548 -> Juz 27 p.522)
+  // or skipping already-memorized pages formats each run accurately instead of merging min..max.
+  const contiguousGroups: (typeof unitsToFormat)[] = [];
+  for (const unit of unitsToFormat) {
+    if (contiguousGroups.length === 0) {
+      contiguousGroups.push([unit]);
+      continue;
+    }
+    const currentGroup = contiguousGroups[contiguousGroups.length - 1];
+    const prevUnit = currentGroup[currentGroup.length - 1];
+    const prevPages = prevUnit.pages || [];
+    const currPages = unit.pages || [];
+
+    if (prevPages.length === 0 || currPages.length === 0) {
+      currentGroup.push(unit);
+      continue;
+    }
+
+    const prevEdge = prevPages[prevPages.length - 1];
+    const currEdge = currPages[0];
+    const isAdjacentPage = Math.abs(currEdge - prevEdge) <= 1;
+
+    let isConsistentDirection = true;
+    if (isAdjacentPage && currEdge !== prevEdge) {
+      const groupPages = [...new Set(currentGroup.flatMap((u) => u.pages))];
+      if (groupPages.length >= 2) {
+        const groupDir = groupPages[groupPages.length - 1] - groupPages[0];
+        const stepDir = currEdge - prevEdge;
+        if ((groupDir > 0 && stepDir < 0) || (groupDir < 0 && stepDir > 0)) {
+          isConsistentDirection = false;
+        }
+      }
+    }
+
+    if (isAdjacentPage && isConsistentDirection) {
+      currentGroup.push(unit);
+    } else {
+      contiguousGroups.push([unit]);
+    }
   }
 
-  const allVerses: VerseRange[] = [];
-  for (const u of unitsToFormat) {
-    allVerses.push(...getVerseRangesForUnit(u));
-  }
-  const verseRangeText = formatVerseDescription(allVerses);
-
-  if (sectionDesc) {
-    return verseRangeText ? `${sectionDesc} (${verseRangeText})` : sectionDesc;
-  }
-  if (verseRangeText) return verseRangeText;
-  return unitsToFormat.map((u) => u.title).join(' و ');
+  return contiguousGroups
+    .map((group) => formatContiguousGroup(group))
+    .filter(Boolean)
+    .join('، و');
 }
 
 export function getPageUnits(
@@ -1509,22 +1571,61 @@ export const getSevenCastlesPages = (plan: Partial<SevenCastlesPlan>): number[] 
   const sp = Number(plan.startPage) || 1;
   const startJuz = getJuzForPage(sp);
 
-  const searchJuzs: number[] = [];
-  if (plan.isSevenCastlesDescending) {
-    for (let j = startJuz; j >= 1; j--) searchJuzs.push(j);
-    for (let j = startJuz + 1; j <= 30; j++) searchJuzs.push(j);
-  } else {
-    for (let j = startJuz; j <= 30; j++) searchJuzs.push(j);
-    for (let j = startJuz - 1; j >= 1; j--) searchJuzs.push(j);
-  }
-
   // Support both explicit oldMemorizedPages and multi-range oldMemorizationRanges seamlessly
   const oldPages =
     plan.oldMemorizedPages && plan.oldMemorizedPages.length > 0
       ? plan.oldMemorizedPages
       : expandOldMemorizationRanges(plan.oldMemorizationRanges);
   const oldSet = new Set(oldPages);
+
+  const searchJuzs: number[] = [];
+  if (plan.isSevenCastlesDescending) {
+    for (let j = startJuz; j >= 1; j--) searchJuzs.push(j);
+    for (let j = startJuz + 1; j <= 30; j++) searchJuzs.push(j);
+  } else {
+    // When ascending within each Juz, check if the higher Juzes after startJuz (e.g. Juz 29 & 30
+    // when starting ascending from Juz 28) are already memorized. If so, after finishing unmemorized
+    // pages of startJuz (e.g. 542..548 before hitting old memorization 549..561), continue
+    // ascending from the start of the preceding Juz (Juz 27 -> 26 -> ... -> 1).
+    let stepJuzDownward = false;
+    if (startJuz === 30) {
+      stepJuzDownward = true;
+    } else if (startJuz < 30 && oldSet.size > 0) {
+      const nextJuzRange = JUZ_PAGES[startJuz + 1];
+      if (nextJuzRange) {
+        let nextTotal = 0;
+        let nextMem = 0;
+        for (let p = nextJuzRange.start; p <= nextJuzRange.end; p++) {
+          nextTotal++;
+          if (oldSet.has(p)) nextMem++;
+        }
+        const nextRatio = nextTotal > 0 ? nextMem / nextTotal : 0;
+
+        let tailTotal = 0;
+        let tailMem = 0;
+        for (let p = nextJuzRange.start; p <= 604; p++) {
+          tailTotal++;
+          if (oldSet.has(p)) tailMem++;
+        }
+        const tailRatio = tailTotal > 0 ? tailMem / tailTotal : 0;
+
+        if (nextRatio >= 0.75 && tailRatio >= 0.6) {
+          stepJuzDownward = true;
+        }
+      }
+    }
+
+    if (stepJuzDownward) {
+      for (let j = startJuz; j >= 1; j--) searchJuzs.push(j);
+      for (let j = startJuz + 1; j <= 30; j++) searchJuzs.push(j);
+    } else {
+      for (let j = startJuz; j <= 30; j++) searchJuzs.push(j);
+      for (let j = startJuz - 1; j >= 1; j--) searchJuzs.push(j);
+    }
+  }
+
   const targetPages: number[] = [];
+  const addedSet = new Set<number>();
 
   let currentAccumulatedWeight = 0;
   for (let i = 0; i < searchJuzs.length; i++) {
@@ -1548,7 +1649,8 @@ export const getSevenCastlesPages = (plan: Partial<SevenCastlesPlan>): number[] 
     }
 
     for (const p of juzPages) {
-      if (!oldSet.has(p)) {
+      if (!oldSet.has(p) && !addedSet.has(p)) {
+        addedSet.add(p);
         targetPages.push(p);
         currentAccumulatedWeight += getPageWeight(p);
         if (currentAccumulatedWeight >= neededWeight - 0.001) break;

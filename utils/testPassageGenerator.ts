@@ -273,13 +273,15 @@ export function generateSuggestedTestPassages(
     memorizedPages = [582, 583, 584, 585, 586];
   }
 
-  // Deduplicate and sort ascending
+  // Deduplicate and sort ascending across all memorized pages
   const sortedPages = Array.from(new Set(memorizedPages)).sort((a, b) => a - b);
   const totalPages = sortedPages.length;
   const count = Math.max(1, Math.min(6, requiredCount));
 
   const passages: SuggestedTestPassage[] = [];
   const usedPages = new Set<number>();
+  const usedPassageKeys = new Set<string>();
+  let lastSelectedIdx = -1000;
 
   // تفضيل تنويع مواضع المقاطع أثناء الاختبار (بداية، وسط، نهاية، بين صفحتين)
   const preferredPositionsBySlot: ('beginning' | 'middle' | 'end' | 'cross-page')[][] = [
@@ -291,30 +293,53 @@ export function generateSuggestedTestPassages(
     ['end', 'cross-page'],
   ];
 
+  // تقسيم المحفوظ إلى أجزاء متساوية تماماً (أثلاث لـ 3، أرباع لـ 4، أخماس لـ 5، أسداس لـ 6)
   for (let i = 0; i < count; i++) {
     const passageNumber = i + 1;
     const binStartIdx = Math.floor((i * totalPages) / count);
-    const binEndIdx = Math.min(totalPages - 1, Math.floor(((i + 1) * totalPages) / count) - 1);
+    const rawBinEndIdx = Math.floor(((i + 1) * totalPages) / count) - 1;
+    const binEndIdx = Math.min(totalPages - 1, Math.max(binStartIdx, rawBinEndIdx));
+    const binSize = binEndIdx - binStartIdx + 1;
 
-    // Filter available pages in this bin that haven't been used yet
+    // الحد الأدنى للمسافة بين مقطع ومقطع لضمان عدم تكدس المقاطع عند حدود الأرباع/الأخماس
+    const minSpacing = binSize >= 4 ? Math.max(2, Math.floor(binSize * 0.35)) : (binSize >= 2 ? 1 : 0);
+
+    // 1. تفضيل الصفحات غير المستخدمة داخل هذا القسم وبمسافة متوازنة عن المقطع السابق
     let candidateIndices: number[] = [];
-    for (let idx = binStartIdx; idx <= Math.max(binStartIdx, binEndIdx); idx++) {
-      if (!usedPages.has(sortedPages[idx])) {
+    for (let idx = binStartIdx; idx <= binEndIdx; idx++) {
+      if (!usedPages.has(sortedPages[idx]) && (idx - lastSelectedIdx) >= minSpacing) {
         candidateIndices.push(idx);
       }
     }
 
+    // 2. إن لم تتوفر صفحة بالمسافة المثالية، نأخذ أي صفحة غير مستخدمة داخل نفس القسم
     if (candidateIndices.length === 0) {
-      for (let idx = binStartIdx; idx <= Math.max(binStartIdx, binEndIdx); idx++) {
+      for (let idx = binStartIdx; idx <= binEndIdx; idx++) {
+        if (!usedPages.has(sortedPages[idx])) {
+          candidateIndices.push(idx);
+        }
+      }
+    }
+
+    // 3. في حال كان إجمالي الصفحات المحفوظة أقل من عدد المقاطع المطلوبة
+    if (candidateIndices.length === 0) {
+      for (let idx = binStartIdx; idx <= binEndIdx; idx++) {
         candidateIndices.push(idx);
       }
     }
 
-    const selectedIdx = candidateIndices[Math.floor(Math.random() * candidateIndices.length)] || binStartIdx;
+    // عند توفر صفحات كافية في القسم، نختار عشوائياً من القسم مع تجنب التكرار
+    const selectedIdx = candidateIndices[Math.floor(Math.random() * candidateIndices.length)] ?? binStartIdx;
+    lastSelectedIdx = selectedIdx;
     const selectedPage = sortedPages[selectedIdx];
     usedPages.add(selectedPage);
 
-    const canCrossPage = sortedPages.includes(selectedPage + 1) && selectedPage < 604;
+    // السماح بالامتداد للصفحة التالية فقط إذا كانت داخل نفس القسم (أو القسم صغير جداً) حتى لا تزاحم القسم التالي
+    const nextPageInSameBin = selectedIdx < binEndIdx && sortedPages[selectedIdx + 1] === selectedPage + 1;
+    const canCrossPage =
+      selectedPage < 604 &&
+      sortedPages.includes(selectedPage + 1) &&
+      (nextPageInSameBin || binSize <= 2);
     const allCandidates = getCandidatePassagesForPage(selectedPage, canCrossPage);
 
     if (allCandidates.length === 0) {
@@ -322,12 +347,19 @@ export function generateSuggestedTestPassages(
       continue;
     }
 
+    // تجنب تكرار نفس الآيات عند صغر عدد صفحات الطالب
+    const freshAllCandidates = allCandidates.filter(c => {
+      const key = `${c.startPage}:${c.startSurahId}:${c.startAyah}-${c.endSurahId}:${c.endAyah}`;
+      return !usedPassageKeys.has(key);
+    });
+    const basePool = freshAllCandidates.length > 0 ? freshAllCandidates : allCandidates;
+
     // تنويع موضع المقطع بحسب ترتيب السؤال
     const slotPreferences = preferredPositionsBySlot[i % preferredPositionsBySlot.length];
     let matchingCandidates: CandidatePassage[] = [];
 
     for (const pref of slotPreferences) {
-      const match = allCandidates.filter(c => c.positionType === pref);
+      const match = basePool.filter(c => c.positionType === pref);
       if (match.length > 0) {
         matchingCandidates = match;
         break;
@@ -335,7 +367,7 @@ export function generateSuggestedTestPassages(
     }
 
     if (matchingCandidates.length === 0) {
-      matchingCandidates = allCandidates;
+      matchingCandidates = basePool;
     }
 
     // اختيار مقطع مثالي من المرشحين يميل نحو 5.5 إلى 6.5 أسطر فعلية مع تنويع عشوائي
@@ -348,6 +380,7 @@ export function generateSuggestedTestPassages(
     const topCandidates = matchingCandidates.slice(0, Math.min(4, matchingCandidates.length));
     const chosen = topCandidates[Math.floor(Math.random() * topCandidates.length)] || matchingCandidates[0];
 
+    usedPassageKeys.add(`${chosen.startPage}:${chosen.startSurahId}:${chosen.startAyah}-${chosen.endSurahId}:${chosen.endAyah}`);
     if (chosen.endPage > chosen.startPage) {
       usedPages.add(chosen.endPage);
     }
@@ -396,7 +429,7 @@ export function generateSuggestedTestPassages(
     }
 
     passages.push({
-      id: `passage-${passageNumber}-${chosen.startPage}`,
+      id: `passage-${passageNumber}-${chosen.startPage}-${chosen.startSurahId}-${chosen.startAyah}`,
       passageNumber,
       pages: pagesList,
       surahName: sameSurah ? surahName1 : `${surahName1} / ${surahName2}`,

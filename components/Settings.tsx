@@ -579,7 +579,7 @@ export const Settings: React.FC = () => {
       cardConfig: context?.cardConfig,
       showAmeerToTeachers: context?.showAmeerToTeachers ?? false,
     };
-    exportFullBackup(backupData, `نسخة_احتياطية_شاملة_${reason}_${dateStr}`);
+    exportFullBackup(backupData, `نسخة_احتياطية_شاملة_إعداد_حافظ_${reason}_${dateStr}`);
   };
 
   const handleSaveAdjustment = () => {
@@ -1018,7 +1018,7 @@ export const Settings: React.FC = () => {
                   <div className="flex flex-row gap-3">
                     <button
                       onClick={() =>
-                        exportFullBackup(context as any, "نسخة_احتياطية_كاملة")
+                        exportFullBackup(context as any, "نسخة_احتياطية_كاملة_إعداد_حافظ")
                       }
                       className="flex-1 text-center px-4 py-3 bg-white border border-green-200 text-green-800 rounded-xl hover:bg-green-50 dark:bg-slate-700 dark:text-green-300 font-bold shadow-sm"
                     >
@@ -1026,7 +1026,7 @@ export const Settings: React.FC = () => {
                     </button>
                     <button
                       onClick={() =>
-                        exportFullBackupJson(context as any, "نسخة_احتياطية_كاملة")
+                        exportFullBackupJson(context as any, "نسخة_احتياطية_كاملة_إعداد_حافظ")
                       }
                       className="flex-1 text-center px-4 py-3 bg-white border border-blue-200 text-blue-800 rounded-xl hover:bg-blue-50 dark:bg-slate-700 dark:text-blue-300 font-bold shadow-sm"
                     >

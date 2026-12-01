@@ -8,11 +8,13 @@ import { toArabicDigits, parseSafeNumber, safeInputNumber } from '../utils/juzUt
 import { preloadVerseLinesForPages } from '../utils/mushafVerseHighlightService';
 import { MushafImagePage, MushafHighlightRange, ActiveRecitingAyah } from './MushafImagePage';
 import {
+  Ban,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Lock,
   Pause,
   Play,
   RotateCcw,
@@ -73,6 +75,16 @@ interface MushafReaderModalProps {
   allPassages?: SuggestedTestPassage[];
   onSelectPassage?: (passage: SuggestedTestPassage) => void;
   onClearActivePassage?: () => void;
+  activePassageNumber?: number;
+  onSelectPassageNumber?: (passageNumber: number) => void;
+  passageMaxScore?: number;
+  activePassageScore?: number;
+  activePassageNotMemorized?: boolean;
+  activePassageExhausted?: boolean;
+  onTogglePassageNotMemorized?: (passageNumber: number) => void;
+  isPassageUnlocked?: (passageNumber: number) => boolean;
+  totalTestScoreOverride?: number;
+  passageNotice?: string | null;
   isSardMode?: boolean;
   sardGroupMode?: boolean;
   sardGroupStudents?: { id: number; name: string; isAlAmeen?: boolean }[];
@@ -111,6 +123,16 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
   allPassages = [],
   onSelectPassage,
   onClearActivePassage,
+  activePassageNumber,
+  onSelectPassageNumber,
+  passageMaxScore,
+  activePassageScore,
+  activePassageNotMemorized = false,
+  activePassageExhausted = false,
+  onTogglePassageNotMemorized,
+  isPassageUnlocked,
+  totalTestScoreOverride,
+  passageNotice = null,
   isSardMode = false,
   sardGroupMode = false,
   sardGroupStudents = [],
@@ -622,6 +644,25 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
   }, [totalErrors, isSardMode]);
 
   const hasErrorControls = Boolean(setEvalFath || setEvalTashkeel || setEvalTajweed);
+  const isPerPassageTestMode = Boolean(
+    isTestMode && testPassagesCount && testPassagesCount > 0 && passageMaxScore !== undefined
+  );
+  const currentPassageNum = activePassage?.passageNumber ?? activePassageNumber ?? 1;
+  const formatScoreDisplay = (val: number) =>
+    toArabicDigits(Math.round((val + Number.EPSILON) * 100) / 100);
+  const checkPassageUnlocked = (pNum: number) =>
+    isPassageUnlocked ? isPassageUnlocked(pNum) : true;
+  const computedTotalTestScore =
+    totalTestScoreOverride !== undefined
+      ? totalTestScoreOverride
+      : Math.max(
+          0,
+          testScore -
+            (currentEvalFath * testDeductions.fath +
+              currentEvalTashkeel * testDeductions.tashkeel +
+              currentEvalTajweed * testDeductions.tajweed +
+              (evalPassageChanges || 0) * (testDeductions.passageChange ?? 2))
+        );
 
   if (!isOpen) return null;
 
@@ -650,9 +691,18 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                 <span className="bg-amber-950/20 text-amber-950 dark:text-amber-100 text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border border-amber-700/30">
                   ص {currentPage}
                 </span>
+                {isPerPassageTestMode && passageMaxScore !== undefined && (
+                  <span className={`text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border ${
+                    (activePassageScore ?? passageMaxScore) <= 0
+                      ? 'bg-rose-700 text-white border-rose-800'
+                      : 'bg-emerald-800 text-emerald-50 border-emerald-900'
+                  }`}>
+                    {formatScoreDisplay(activePassageScore ?? passageMaxScore)} / {formatScoreDisplay(passageMaxScore)}
+                  </span>
+                )}
               </div>
 
-              {/* 2. الأزرار المختصرة المحددة: إكمال المقطع، الانتقال للمقطع الآخر، الإغلاق */}
+              {/* 2. الأزرار المختصرة المحددة: إكمال المقطع، غير حافظ، الانتقال للمقطع الآخر، الرجوع */}
               <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
                 {/* زر إنجاز المقطع (مربع بني مطابق لصفحة الاختبار) */}
                 {onTogglePassage && (
@@ -664,7 +714,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         ? 'bg-[#78350f] border-[#78350f] text-white shadow-xs'
                         : 'bg-white border-[#78350f] hover:bg-amber-50'
                     }`}
-                    title={completedPassages.includes(activePassage.passageNumber) ? 'تم التسميع - انقر للإلغاء' : 'تحديد المقطع كمُنجز'}
+                    title={completedPassages.includes(activePassage.passageNumber) ? 'تم التسميع - انقر للإلغاء' : 'تحديد المقطع كمُنجز والانتقال للتالي'}
                   >
                     {completedPassages.includes(activePassage.passageNumber) && (
                       <Check className="w-4 h-4 text-white stroke-[3.5]" />
@@ -672,8 +722,29 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                   </button>
                 )}
 
-                {/* زر تغيير المقطع المقترح مع الخصم (مطابق لزر صفحة الاختبار) */}
-                {onReplaceActivePassageWithDeduction && (
+                {/* زر غير حافظ (بدلاً من إعادة/تغيير المقطع) */}
+                {isPerPassageTestMode && onTogglePassageNotMemorized ? (
+                  <button
+                    type="button"
+                    onClick={() => onTogglePassageNotMemorized(activePassage.passageNumber)}
+                    className={`min-h-[28px] h-7 px-2 py-0.5 rounded-lg text-[11px] font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border shrink-0 cursor-pointer select-none ${
+                      activePassageNotMemorized
+                        ? 'bg-rose-800 hover:bg-rose-900 text-white border-rose-950 ring-2 ring-rose-300'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
+                    }`}
+                    title={
+                      activePassageNotMemorized
+                        ? 'تم تحديد المقطع كـ غير حافظ - انقر للإلغاء'
+                        : `تحديد المقطع كـ غير حافظ وخصم ${formatScoreDisplay(passageMaxScore ?? 0)} درجات`
+                    }
+                  >
+                    <Ban className="w-3 h-3 text-white shrink-0" />
+                    <span>{activePassageNotMemorized ? 'غير حافظ ✓' : 'غير حافظ'}</span>
+                    <span className="text-[10px] bg-rose-950/60 text-rose-100 px-1 py-0.5 rounded font-black leading-none">
+                      (-{formatScoreDisplay(passageMaxScore ?? 0)})
+                    </span>
+                  </button>
+                ) : onReplaceActivePassageWithDeduction ? (
                   <button
                     type="button"
                     onClick={() => onReplaceActivePassageWithDeduction(activePassage.passageNumber)}
@@ -685,47 +756,63 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                       (-{toArabicDigits(testDeductions?.passageChange ?? 2)})
                     </span>
                   </button>
-                )}
+                ) : null}
 
-                {/* أزرار الانتقال للمقطع الآخر */}
-                {allPassages && allPassages.length > 1 && onSelectPassage && (
-                  <div className="flex items-center gap-1 bg-amber-950/20 p-0.5 rounded-xl border border-amber-600/40 shrink-0">
-                    <button
-                      type="button"
-                      disabled={activePassage.passageNumber <= 1}
-                      onClick={() => {
-                        const prev = allPassages.find(p => p.passageNumber === activePassage.passageNumber - 1);
-                        if (prev) onSelectPassage(prev);
-                      }}
-                      className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer"
-                      title="الانتقال للمقطع السابق"
-                    >
-                      ▶ السابق
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activePassage.passageNumber >= allPassages.length}
-                      onClick={() => {
-                        const next = allPassages.find(p => p.passageNumber === activePassage.passageNumber + 1);
-                        if (next) onSelectPassage(next);
-                      }}
-                      className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer"
-                      title="الانتقال للمقطع التالي"
-                    >
-                      التالي ◀
-                    </button>
-                  </div>
-                )}
+                {/* أزرار الانتقال للمقطع الآخر (مقفلة حتى إكمال المقطع السابق ✅) */}
+                {allPassages && allPassages.length > 1 && onSelectPassage && (() => {
+                  const nextNum = activePassage.passageNumber + 1;
+                  const canGoNext =
+                    activePassage.passageNumber < allPassages.length &&
+                    checkPassageUnlocked(nextNum);
+                  return (
+                    <div className="flex items-center gap-1 bg-amber-950/20 p-0.5 rounded-xl border border-amber-600/40 shrink-0">
+                      <button
+                        type="button"
+                        disabled={activePassage.passageNumber <= 1}
+                        onClick={() => {
+                          const prev = allPassages.find(p => p.passageNumber === activePassage.passageNumber - 1);
+                          if (prev) onSelectPassage(prev);
+                        }}
+                        className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer"
+                        title="الانتقال للمقطع السابق"
+                      >
+                        ▶ السابق
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canGoNext}
+                        onClick={() => {
+                          if (!canGoNext) return;
+                          const next = allPassages.find(p => p.passageNumber === nextNum);
+                          if (next) onSelectPassage(next);
+                        }}
+                        className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer flex items-center gap-1"
+                        title={
+                          canGoNext
+                            ? 'الانتقال للمقطع التالي'
+                            : activePassage.passageNumber >= allPassages.length
+                              ? 'هذا هو المقطع الأخير'
+                              : 'يجب تعيين ✅ للمقطع الحالي قبل الانتقال للتالي'
+                        }
+                      >
+                        {!canGoNext && activePassage.passageNumber < allPassages.length && (
+                          <Lock className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>التالي ◀</span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
-                {/* زر الإغلاق */}
+                {/* زر الرجوع */}
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-2.5 sm:px-3 py-1 min-h-[30px] rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-red-500 shrink-0 cursor-pointer"
-                  title="إغلاق المصحف"
+                  className="px-2.5 sm:px-3 py-1 min-h-[30px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 cursor-pointer"
+                  title="رجوع"
                 >
-                  <span className="text-sm">✕</span>
-                  <span className="hidden sm:inline">إغلاق</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>رجوع</span>
                 </button>
               </div>
             </div>
@@ -824,15 +911,15 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                   </button>
                 </div>
 
-                {/* Close Button */}
+                {/* Back Button */}
                 <button 
                   type="button" 
                   onClick={onClose} 
-                  className="px-2.5 sm:px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-red-500 shrink-0 cursor-pointer"
-                  title="إغلاق المصحف"
+                  className="px-2.5 sm:px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 cursor-pointer"
+                  title="رجوع"
                 >
-                  <span className="text-sm">✕</span>
-                  <span className="hidden sm:inline">إغلاق</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>رجوع</span>
                 </button>
               </div>
             </div>
@@ -1083,13 +1170,25 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                 </div>
               )}
 
-              {/* Top Row: Horizontal Error Buttons for (الفتح، التشكيل، التجويد، وتغيير المقطع) */}
+              {/* إشعار انتقال تلقائي عند انتهاء درجة المقطع أو تحديد غير حافظ */}
+              {isPerPassageTestMode && passageNotice && (
+                <div className="w-full max-w-4xl mx-auto px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/80 border border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-100 text-[11px] sm:text-xs font-black text-center">
+                  {passageNotice}
+                </div>
+              )}
+
+              {/* Top Row: Horizontal Error Buttons for (الفتح، التشكيل، التجويد، وغير حافظ) */}
           {hasErrorControls && (
-            <div className={`grid ${isTestMode ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-1 sm:gap-3 w-full max-w-4xl mx-auto min-w-0`}>
+            <div className={`grid ${isPerPassageTestMode || (isTestMode && setEvalPassageChanges) ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-1 sm:gap-3 w-full max-w-4xl mx-auto min-w-0`}>
               {/* الفتح */}
               <div 
-                className="flex items-center justify-between bg-rose-50/95 hover:bg-rose-100/90 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 rounded-xl border-2 border-rose-300 dark:border-rose-500/50 overflow-hidden shadow-xs group cursor-pointer active:scale-95 transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0"
+                className={`flex items-center justify-between bg-rose-50/95 dark:bg-rose-950/60 rounded-xl border-2 border-rose-300 dark:border-rose-500/50 overflow-hidden shadow-xs group transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0 ${
+                  isPerPassageTestMode && activePassageExhausted
+                    ? 'opacity-55 cursor-not-allowed'
+                    : 'hover:bg-rose-100/90 dark:hover:bg-rose-900/60 cursor-pointer active:scale-95'
+                }`}
                 onClick={() => {
+                  if (isPerPassageTestMode && activePassageExhausted) return;
                   if (sardGroupMode && selectedGroupStudentId && setSardGroupErrors) {
                     setSardGroupErrors(prev => ({
                       ...prev,
@@ -1119,6 +1218,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                       onClick={(e) => e.stopPropagation()} 
                       type="number" 
                       min="0" 
+                      disabled={isPerPassageTestMode && activePassageNotMemorized}
                       value={safeInputNumber(sardGroupMode && selectedGroupStudentId ? sardGroupErrors[selectedGroupStudentId]?.fath : evalFath)} 
                       placeholder="0"
                       onChange={e => {
@@ -1136,7 +1236,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         }
                       }} 
                       onFocus={e => e.target.select()} 
-                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-rose-700 dark:text-rose-200 focus:text-rose-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-rose-300 dark:placeholder:text-rose-700 z-10" 
+                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-rose-700 dark:text-rose-200 focus:text-rose-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-rose-300 dark:placeholder:text-rose-700 z-10 disabled:opacity-50" 
                     />
                   </div>
                 </div>
@@ -1144,8 +1244,13 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
 
               {/* التشكيل */}
               <div 
-                className="flex items-center justify-between bg-amber-50/95 hover:bg-amber-100/90 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 rounded-xl border-2 border-amber-300 dark:border-amber-500/50 overflow-hidden shadow-xs group cursor-pointer active:scale-95 transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0"
+                className={`flex items-center justify-between bg-amber-50/95 dark:bg-amber-950/60 rounded-xl border-2 border-amber-300 dark:border-amber-500/50 overflow-hidden shadow-xs group transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0 ${
+                  isPerPassageTestMode && activePassageExhausted
+                    ? 'opacity-55 cursor-not-allowed'
+                    : 'hover:bg-amber-100/90 dark:hover:bg-amber-900/60 cursor-pointer active:scale-95'
+                }`}
                 onClick={() => {
+                  if (isPerPassageTestMode && activePassageExhausted) return;
                   if (sardGroupMode && selectedGroupStudentId && setSardGroupErrors) {
                     setSardGroupErrors(prev => ({
                       ...prev,
@@ -1175,6 +1280,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                       onClick={(e) => e.stopPropagation()} 
                       type="number" 
                       min="0" 
+                      disabled={isPerPassageTestMode && activePassageNotMemorized}
                       value={safeInputNumber(sardGroupMode && selectedGroupStudentId ? sardGroupErrors[selectedGroupStudentId]?.tashkeel : evalTashkeel)} 
                       placeholder="0"
                       onChange={e => {
@@ -1192,7 +1298,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         }
                       }} 
                       onFocus={e => e.target.select()} 
-                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-amber-700 dark:text-amber-200 focus:text-amber-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-amber-300 dark:placeholder:text-amber-700 z-10" 
+                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-amber-700 dark:text-amber-200 focus:text-amber-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-amber-300 dark:placeholder:text-amber-700 z-10 disabled:opacity-50" 
                     />
                   </div>
                 </div>
@@ -1200,8 +1306,13 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
 
               {/* التجويد */}
               <div 
-                className="flex items-center justify-between bg-teal-50/95 hover:bg-teal-100/90 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 rounded-xl border-2 border-teal-300 dark:border-teal-500/50 overflow-hidden shadow-xs group cursor-pointer active:scale-95 transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0"
+                className={`flex items-center justify-between bg-teal-50/95 dark:bg-teal-950/60 rounded-xl border-2 border-teal-300 dark:border-teal-500/50 overflow-hidden shadow-xs group transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0 ${
+                  isPerPassageTestMode && activePassageExhausted
+                    ? 'opacity-55 cursor-not-allowed'
+                    : 'hover:bg-teal-100/90 dark:hover:bg-teal-900/60 cursor-pointer active:scale-95'
+                }`}
                 onClick={() => {
+                  if (isPerPassageTestMode && activePassageExhausted) return;
                   if (sardGroupMode && selectedGroupStudentId && setSardGroupErrors) {
                     setSardGroupErrors(prev => ({
                       ...prev,
@@ -1231,6 +1342,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                       onClick={(e) => e.stopPropagation()} 
                       type="number" 
                       min="0" 
+                      disabled={isPerPassageTestMode && activePassageNotMemorized}
                       value={safeInputNumber(sardGroupMode && selectedGroupStudentId ? sardGroupErrors[selectedGroupStudentId]?.tajweed : evalTajweed)} 
                       placeholder="0"
                       onChange={e => {
@@ -1248,14 +1360,41 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         }
                       }} 
                       onFocus={e => e.target.select()} 
-                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-teal-700 dark:text-teal-200 focus:text-teal-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-teal-300 dark:placeholder:text-teal-700 z-10" 
+                      className="w-full h-full text-center text-xs sm:text-sm font-black bg-transparent text-teal-700 dark:text-teal-200 focus:text-teal-950 dark:focus:text-white border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none placeholder:text-teal-300 dark:placeholder:text-teal-700 z-10 disabled:opacity-50" 
                     />
                   </div>
                 </div>
               </div>
 
-              {/* تغيير المقطع (خاص بالاختبار) */}
-              {isTestMode && (
+              {/* غير حافظ للمقطع الحالي (بدلاً من تغيير المقطع في الاختبار المقسم بالمقاطع) */}
+              {isPerPassageTestMode && onTogglePassageNotMemorized ? (
+                <button
+                  type="button"
+                  onClick={() => onTogglePassageNotMemorized(currentPassageNum)}
+                  className={`flex items-center justify-between rounded-xl border-2 overflow-hidden shadow-xs cursor-pointer active:scale-95 transition-all h-10 sm:h-11.5 px-2 sm:px-2.5 min-w-0 ${
+                    activePassageNotMemorized
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-2 ring-rose-300 dark:ring-rose-500/40'
+                      : 'bg-rose-100/90 hover:bg-rose-200/90 dark:bg-rose-950/70 dark:hover:bg-rose-900/70 text-rose-900 dark:text-rose-100 border-rose-400 dark:border-rose-600'
+                  }`}
+                  title={
+                    activePassageNotMemorized
+                      ? 'المقطع محدد كـ غير حافظ - انقر للإلغاء'
+                      : `تحديد المقطع ${toArabicDigits(currentPassageNum)} كـ غير حافظ وخصم ${formatScoreDisplay(passageMaxScore ?? 0)} درجات`
+                  }
+                >
+                  <span className="text-[11px] sm:text-sm font-black flex items-center gap-1 truncate">
+                    <Ban className="w-3.5 h-3.5 shrink-0" />
+                    <span>{activePassageNotMemorized ? 'غير حافظ ✓' : 'غير حافظ'}</span>
+                  </span>
+                  <span className={`text-[10px] sm:text-xs font-black px-1.5 py-0.5 rounded-md shrink-0 ${
+                    activePassageNotMemorized
+                      ? 'bg-rose-800 text-rose-100'
+                      : 'bg-rose-600 text-white'
+                  }`}>
+                    -{formatScoreDisplay(passageMaxScore ?? 0)}
+                  </span>
+                </button>
+              ) : isTestMode && setEvalPassageChanges ? (
                 <div 
                   className="flex items-center justify-between bg-purple-50/95 hover:bg-purple-100/90 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 rounded-xl border-2 border-purple-300 dark:border-purple-500/50 overflow-hidden shadow-xs group cursor-pointer active:scale-95 transition-all h-10 sm:h-11.5 px-1.5 sm:px-2.5 min-w-0"
                   onClick={() => {
@@ -1290,7 +1429,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
+              ) : null}
             </div>
           )}
 
@@ -1698,46 +1837,103 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
             {/* Live Result / Score Box */}
             {isTestMode ? (
               <div className="flex items-center gap-1.5 flex-wrap w-full justify-between">
-                <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-gray-900 px-2 py-0.5 sm:px-3 sm:py-1 rounded-lg border border-emerald-300 dark:border-emerald-500/30">
-                  <span className="text-[10.5px] sm:text-xs text-gray-700 dark:text-gray-300 font-bold">درجة الاختبار:</span>
-                  <span className={`text-xs sm:text-base font-black ${Math.max(0, testScore - (currentEvalFath * testDeductions.fath + currentEvalTashkeel * testDeductions.tashkeel + currentEvalTajweed * testDeductions.tajweed + (evalPassageChanges || 0) * (testDeductions.passageChange ?? 2))) < testScore * 0.5 ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                    {Math.max(0, testScore - (currentEvalFath * testDeductions.fath + currentEvalTashkeel * testDeductions.tashkeel + currentEvalTajweed * testDeductions.tajweed + (evalPassageChanges || 0) * (testDeductions.passageChange ?? 2)))}
-                  </span>
-                  <span className="text-[9px] sm:text-[10px] text-gray-500">/ {testScore}</span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {isPerPassageTestMode && passageMaxScore !== undefined && (
+                    <div className={`flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg border ${
+                      (activePassageScore ?? passageMaxScore) <= 0
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700'
+                        : 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700'
+                    }`}>
+                      <span className="text-[10px] sm:text-xs text-gray-700 dark:text-gray-300 font-bold">
+                        م{toArabicDigits(currentPassageNum)}:
+                      </span>
+                      <span className={`text-xs sm:text-sm font-black ${
+                        (activePassageScore ?? passageMaxScore) <= 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-indigo-700 dark:text-indigo-300'
+                      }`}>
+                        {formatScoreDisplay(activePassageScore ?? passageMaxScore)}
+                      </span>
+                      <span className="text-[9px] sm:text-[10px] text-gray-500">
+                        / {formatScoreDisplay(passageMaxScore)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-gray-900 px-2 py-0.5 sm:px-3 sm:py-1 rounded-lg border border-emerald-300 dark:border-emerald-500/30">
+                    <span className="text-[10.5px] sm:text-xs text-gray-700 dark:text-gray-300 font-bold">درجة الاختبار:</span>
+                    <span className={`text-xs sm:text-base font-black ${computedTotalTestScore < testScore * 0.5 ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {formatScoreDisplay(computedTotalTestScore)}
+                    </span>
+                    <span className="text-[9px] sm:text-[10px] text-gray-500">/ {toArabicDigits(testScore)}</span>
+                  </div>
                 </div>
 
                 {testPassagesCount && testPassagesCount > 0 && onTogglePassage && (
-                  <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-lg border border-amber-300/80 dark:border-amber-800">
-                    <span className="text-[9.5px] sm:text-[10px] font-bold text-amber-900 dark:text-amber-200 ml-1">
-                      المقاطع ({completedPassages.length}/{testPassagesCount}):
+                  <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-lg border border-amber-300/80 dark:border-amber-800 flex-wrap">
+                    <span className="text-[9.5px] sm:text-[10px] font-bold text-amber-900 dark:text-amber-200 ml-0.5">
+                      المقاطع ({toArabicDigits(completedPassages.length)}/{toArabicDigits(testPassagesCount)}):
                     </span>
+                    {!activePassage && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePassage(currentPassageNum)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-black transition-all cursor-pointer select-none active:scale-95 flex items-center gap-0.5 border ${
+                          completedPassages.includes(currentPassageNum)
+                            ? 'bg-emerald-600 text-white border-emerald-700'
+                            : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700'
+                        }`}
+                        title={
+                          completedPassages.includes(currentPassageNum)
+                            ? 'تم تقييم المقطع الحالي - انقر للإلغاء'
+                            : 'اعتماد المقطع الحالي ✅ والانتقال للتالي'
+                        }
+                      >
+                        <Check className="w-3 h-3 stroke-[3]" />
+                        <span>{completedPassages.includes(currentPassageNum) ? 'تم' : 'اعتماد'}</span>
+                      </button>
+                    )}
                     <div className="flex items-center gap-1">
                       {Array.from({ length: testPassagesCount }, (_, i) => {
                         const pNum = i + 1;
                         const isDone = completedPassages.includes(pNum);
-                        const isSelected = activePassage?.passageNumber === pNum;
+                        const isSelected = currentPassageNum === pNum;
+                        const unlocked = checkPassageUnlocked(pNum);
                         const passageObj = allPassages?.find(p => p.passageNumber === pNum);
                         return (
                           <button
                             key={pNum}
                             type="button"
+                            disabled={!unlocked}
                             onClick={() => {
+                              if (!unlocked) return;
                               if (passageObj && onSelectPassage && !isSelected) {
                                 onSelectPassage(passageObj);
+                              } else if (onSelectPassageNumber && !isSelected) {
+                                onSelectPassageNumber(pNum);
                               } else {
                                 onTogglePassage(pNum);
                               }
                             }}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-black transition-all cursor-pointer select-none active:scale-95 ${
-                              isSelected
-                                ? 'bg-amber-500 text-amber-950 ring-2 ring-amber-400 font-black shadow-xs'
-                                : isDone
-                                  ? 'bg-emerald-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-gray-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-gray-700 hover:bg-amber-100'
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-black transition-all select-none flex items-center gap-0.5 ${
+                              !unlocked
+                                ? 'bg-gray-200/80 dark:bg-gray-800/80 text-gray-400 dark:text-gray-500 border border-gray-300 dark:border-gray-700 opacity-55 cursor-not-allowed'
+                                : isSelected
+                                  ? 'bg-amber-500 text-amber-950 ring-2 ring-amber-400 font-black shadow-xs cursor-pointer active:scale-95'
+                                  : isDone
+                                    ? 'bg-emerald-600 text-white shadow-xs cursor-pointer active:scale-95'
+                                    : 'bg-white dark:bg-gray-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-gray-700 hover:bg-amber-100 cursor-pointer active:scale-95'
                             }`}
-                            title={passageObj ? `${passageObj.description} - انقر للعرض والتظليل` : `مقطع ${pNum}`}
+                            title={
+                              !unlocked
+                                ? `المقطع ${toArabicDigits(pNum)} مقفل حتى تعيين ✅ للمقطع السابق`
+                                : passageObj
+                                  ? `${passageObj.description} - انقر للعرض والتظليل`
+                                  : `المقطع ${toArabicDigits(pNum)}`
+                            }
                           >
-                            {isDone ? `✓ م${pNum}` : `م${pNum}`}
+                            {!unlocked && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                            <span>{isDone ? `✓ م${toArabicDigits(pNum)}` : `م${toArabicDigits(pNum)}`}</span>
                           </button>
                         );
                       })}
