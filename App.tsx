@@ -160,6 +160,8 @@ interface AppContextType {
   setIsNewStudentTestActive: (active: boolean) => void;
   allowTeacherEditOldMemorized?: boolean;
   setAllowTeacherEditOldMemorized?: (allowed: boolean) => void;
+  allowTeacherEditSevenCastlesPlan?: boolean;
+  setAllowTeacherEditSevenCastlesPlan?: (allowed: boolean) => void;
   showAmeerToTeachers?: boolean;
   setShowAmeerToTeachers?: (show: boolean) => void;
   reviewFeatureConfig?: ReviewFeatureConfig;
@@ -484,6 +486,7 @@ const App: React.FC = () => {
   const [testDeductionsState, setTestDeductionsState] = useState<{ fath: number; tashkeel: number; tajweed: number; passageChange?: number }>(() => initialBackupData?.testDeductions ? { fath: 1, tashkeel: 1, tajweed: 0.5, passageChange: 2, ...initialBackupData.testDeductions } : { fath: 1, tashkeel: 1, tajweed: 0.5, passageChange: 2 });
   const [isNewStudentTestActiveState, setIsNewStudentTestActiveState] = useState<boolean>(() => initialBackupData?.isNewStudentTestActive ?? false);
   const [allowTeacherEditOldMemorizedState, setAllowTeacherEditOldMemorizedState] = useState<boolean>(() => initialBackupData?.allowTeacherEditOldMemorized ?? false);
+  const [allowTeacherEditSevenCastlesPlanState, setAllowTeacherEditSevenCastlesPlanState] = useState<boolean>(() => initialBackupData?.allowTeacherEditSevenCastlesPlan ?? false);
   const [showAmeerToTeachersState, setShowAmeerToTeachersState] = useState<boolean>(() => initialBackupData?.showAmeerToTeachers ?? false);
   const [reviewFeatureConfigState, setReviewFeatureConfigState] = useState<ReviewFeatureConfig>(() => {
     if (initialBackupData?.reviewFeatureConfig) return initialBackupData.reviewFeatureConfig;
@@ -900,6 +903,7 @@ const App: React.FC = () => {
             newStudentPassingRate: newStudentPassingRateState,
             newStudentTestDeductions: newStudentTestDeductionsState,
             allowTeacherEditOldMemorized: allowTeacherEditOldMemorizedState,
+            allowTeacherEditSevenCastlesPlan: allowTeacherEditSevenCastlesPlanState,
             showAmeerToTeachers: showAmeerToTeachersState,
             reviewFeatureConfig: reviewFeatureConfigState,
             parentReportsEnabled: parentReportsEnabledState,
@@ -907,7 +911,7 @@ const App: React.FC = () => {
         };
         localStorage.setItem(LOCAL_STORAGE_DATA_KEY, JSON.stringify(dataToSave));
     }
-  }, [data, appName, customLogo, supervisorPassword, maghribPassword, teacherIbriPassword, teacherOutsidePassword, hijriAdjustments, colorMap, saveColors, rankColors, manualRanks, certificateConfig, cardConfig, isTestActiveState, testScoreState, testNameState, testDeductionsState, firebaseConfigState, isDistributable, isPublishedConnected, isLoading, allowTeacherEditOldMemorizedState, showAmeerToTeachersState, reviewFeatureConfigState, parentReportsEnabledState]);
+  }, [data, appName, customLogo, supervisorPassword, maghribPassword, teacherIbriPassword, teacherOutsidePassword, hijriAdjustments, colorMap, saveColors, rankColors, manualRanks, certificateConfig, cardConfig, isTestActiveState, testScoreState, testNameState, testDeductionsState, firebaseConfigState, isDistributable, isPublishedConnected, isLoading, allowTeacherEditOldMemorizedState, allowTeacherEditSevenCastlesPlanState, showAmeerToTeachersState, reviewFeatureConfigState, parentReportsEnabledState]);
 
   useEffect(() => {
     if (!firebaseConfigState || Object.keys(firebaseConfigState).length === 0) {
@@ -954,6 +958,7 @@ const App: React.FC = () => {
             if(val.newStudentPassingRate !== undefined) setNewStudentPassingRateState(val.newStudentPassingRate);
             if(val.newStudentTestDeductions !== undefined) setNewStudentTestDeductionsState(val.newStudentTestDeductions);
             if(val.allowTeacherEditOldMemorized !== undefined) setAllowTeacherEditOldMemorizedState(val.allowTeacherEditOldMemorized);
+            if(val.allowTeacherEditSevenCastlesPlan !== undefined) setAllowTeacherEditSevenCastlesPlanState(val.allowTeacherEditSevenCastlesPlan);
             if(val.showAmeerToTeachers !== undefined) setShowAmeerToTeachersState(val.showAmeerToTeachers);
             if(val.reviewFeatureConfig !== undefined) setReviewFeatureConfigState(val.reviewFeatureConfig);
             if(val.lastUsedWeek !== undefined) setLastUsedWeekState(val.lastUsedWeek);
@@ -2061,6 +2066,7 @@ const App: React.FC = () => {
       newStudentPassingRate: newStudentPassingRateState,
       newStudentTestDeductions: newStudentTestDeductionsState,
       allowTeacherEditOldMemorized: allowTeacherEditOldMemorizedState,
+      allowTeacherEditSevenCastlesPlan: allowTeacherEditSevenCastlesPlanState,
       showAmeerToTeachers: showAmeerToTeachersState,
       reviewFeatureConfig: reviewFeatureConfigState,
       parentReportsEnabled: parentReportsEnabledState,
@@ -2145,6 +2151,7 @@ const App: React.FC = () => {
     newStudentPassingRateState,
     newStudentTestDeductionsState,
     allowTeacherEditOldMemorizedState,
+    allowTeacherEditSevenCastlesPlanState,
     showAmeerToTeachersState,
     reviewFeatureConfigState,
     parentReportsEnabledState,
@@ -2352,6 +2359,11 @@ const App: React.FC = () => {
   const setAllowTeacherEditOldMemorized = useCallback((a: boolean) => {
     setAllowTeacherEditOldMemorizedState(a);
     writeData('config/allowTeacherEditOldMemorized', a);
+  }, [writeData]);
+
+  const setAllowTeacherEditSevenCastlesPlan = useCallback((a: boolean) => {
+    setAllowTeacherEditSevenCastlesPlanState(a);
+    writeData('config/allowTeacherEditSevenCastlesPlan', a);
   }, [writeData]);
 
   const setShowAmeerToTeachers = useCallback((show: boolean) => {
@@ -2667,7 +2679,7 @@ const App: React.FC = () => {
           });
           db.ref('data').set(cleanData);
           db.ref('config').set(sanitizeForFirebase({
-              appName: d.appName, customLogo: d.customLogo, supervisorPassword: d.supervisorPassword, maghribPassword: d.maghribPassword, teacherIbriPassword: d.teacherIbriPassword, teacherOutsidePassword: d.teacherOutsidePassword, hijriAdjustments: d.hijriAdjustments, isTestActive: d.isTestActive, testScore: d.testScore, testName: d.testName, lastUsedWeek: d.lastUsedWeek, showAmeerToTeachers: d.showAmeerToTeachers ?? false
+              appName: d.appName, customLogo: d.customLogo, supervisorPassword: d.supervisorPassword, maghribPassword: d.maghribPassword, teacherIbriPassword: d.teacherIbriPassword, teacherOutsidePassword: d.teacherOutsidePassword, hijriAdjustments: d.hijriAdjustments, isTestActive: d.isTestActive, testScore: d.testScore, testName: d.testName, lastUsedWeek: d.lastUsedWeek, showAmeerToTeachers: d.showAmeerToTeachers ?? false, allowTeacherEditOldMemorized: d.allowTeacherEditOldMemorized ?? false, allowTeacherEditSevenCastlesPlan: d.allowTeacherEditSevenCastlesPlan ?? false
           }));
       }
       setData({ users: d.users, halaqas: d.halaqas, sardHalaqas: d.sardHalaqas || [], ilmiyyaHalaqas: d.ilmiyyaHalaqas || [], students: normalizedStudents, evaluations: d.evaluations, sardEvaluations: d.sardEvaluations || [], ilmiyyaAttendances: d.ilmiyyaAttendances || [], maghribAttendances: d.maghribAttendances || [], suggestions: d.suggestions || [], studentBehaviors: d.studentBehaviors || [], matns: d.matns || [], newStudentTests: d.newStudentTests || [] });
@@ -2684,6 +2696,8 @@ const App: React.FC = () => {
       if(d.testDeductions !== undefined) setTestDeductionsState(d.testDeductions);
       if(d.lastUsedWeek !== undefined) setLastUsedWeekState(d.lastUsedWeek);
       if(d.showAmeerToTeachers !== undefined) setShowAmeerToTeachersState(d.showAmeerToTeachers);
+      if(d.allowTeacherEditOldMemorized !== undefined) setAllowTeacherEditOldMemorizedState(d.allowTeacherEditOldMemorized);
+      if(d.allowTeacherEditSevenCastlesPlan !== undefined) setAllowTeacherEditSevenCastlesPlanState(d.allowTeacherEditSevenCastlesPlan);
   };
 
   // وظيفة لتحديث التعديل لشهر معين
@@ -2855,6 +2869,7 @@ const App: React.FC = () => {
     testDeductions: testDeductionsState, setTestDeductions,
     isNewStudentTestActive: isNewStudentTestActiveState, setIsNewStudentTestActive,
     allowTeacherEditOldMemorized: allowTeacherEditOldMemorizedState, setAllowTeacherEditOldMemorized,
+    allowTeacherEditSevenCastlesPlan: allowTeacherEditSevenCastlesPlanState, setAllowTeacherEditSevenCastlesPlan,
     showAmeerToTeachers: showAmeerToTeachersState, setShowAmeerToTeachers,
     reviewFeatureConfig: reviewFeatureConfigState, setReviewFeatureConfig,
     newStudentTestScore: newStudentTestScoreState, setNewStudentTestScore,
@@ -2894,7 +2909,7 @@ const App: React.FC = () => {
     supervisorPassword, setSupervisorPassword, maghribPassword, setMaghribPassword, teacherIbriPassword, setTeacherIbriPassword, teacherOutsidePassword, setTeacherOutsidePassword,
     handleLogout, isLoading, isLoadingFirebase, lastUsedWeek, setLastUsedWeek,
     isTestActiveState, setIsTestActive, testScoreState, setTestScore, testNameState, setTestName, testDeductionsState, setTestDeductions,
-    isNewStudentTestActiveState, setIsNewStudentTestActive, allowTeacherEditOldMemorizedState, setAllowTeacherEditOldMemorized, showAmeerToTeachersState, setShowAmeerToTeachers, reviewFeatureConfigState, setReviewFeatureConfig, newStudentTestScoreState, setNewStudentTestScore, newStudentPassingRateState, setNewStudentPassingRate, newStudentTestDeductionsState, setNewStudentTestDeductions,
+    isNewStudentTestActiveState, setIsNewStudentTestActive, allowTeacherEditOldMemorizedState, setAllowTeacherEditOldMemorized, allowTeacherEditSevenCastlesPlanState, setAllowTeacherEditSevenCastlesPlan, showAmeerToTeachersState, setShowAmeerToTeachers, reviewFeatureConfigState, setReviewFeatureConfig, newStudentTestScoreState, setNewStudentTestScore, newStudentPassingRateState, setNewStudentPassingRate, newStudentTestDeductionsState, setNewStudentTestDeductions,
     addNewStudentTest, updateNewStudentTest, deleteNewStudentTest, deleteAllNewStudentTests, acceptNewStudent, rejectNewStudent,
     initiateLogoutCheck, appName, setAppName, darkMode, toggleDarkMode,
     firebaseConnectionStatus, firebaseConfigState, setFirebaseConfigState,

@@ -66,6 +66,18 @@ export interface Halaqa {
   category?: 'ibri' | 'outside'; // جامع عبري أو خارج جامع عبري
 }
 
+export interface StudentSevenCastlesPlanConfig {
+  dailyAmount: string;
+  sevenCastlesStartMode: 'juz' | 'page';
+  juzNumber: number;
+  startPage: number;
+  isSevenCastlesDescending: boolean;
+  updatedByTeacherId?: number;
+  updatedByTeacherName?: string;
+  updatedByRole?: 'teacher' | 'supervisor';
+  updatedAt?: number;
+}
+
 export interface Student {
   id: number;
   studentNumber?: number; // رقم الطالب الثابت
@@ -86,6 +98,7 @@ export interface Student {
   manualSavedParts?: (number | string)[];
   manualLevel?: string;
   studentLevel?: string;
+  sevenCastlesPlanConfig?: StudentSevenCastlesPlanConfig | null;
 }
 
 export interface IlmiyyaHalaqa {
@@ -316,6 +329,7 @@ export interface FullBackupData {
   newStudentPassingRate?: number;
   newStudentTestDeductions?: TestDeductions;
   allowTeacherEditOldMemorized?: boolean;
+  allowTeacherEditSevenCastlesPlan?: boolean;
   lastUsedWeek?: number | null;
   isDistributable?: boolean;
   isPublishedConnected?: boolean;

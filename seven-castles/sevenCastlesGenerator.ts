@@ -189,12 +189,11 @@ export function suggestStartForStudent(
 }
 
 /**
- * Computes smart default Seven Castles configuration for a student based on their old memorization:
- * 1. If the student has old memorization ranges from both the beginning and the end of the Mushaf:
- *    - If end-side memorized pages > beginning-side memorized pages -> start descending from the page reached at the end.
- *    - Otherwise -> start ascending from the page reached at the beginning.
- * 2. If the student has old memorization only in the end half (> 302) -> start descending from the page reached at the end.
- * 3. If the resulting plan starts in Juz 28, 29, or 30 -> default dailyAmount to JUZ_PER_PLAN (جزء لكل خطة).
+ * Computes default Seven Castles configuration for a student based on their old memorization:
+ * Scans from the end of the Mushaf (Juz 30 down to Juz 1) to find the first Juz not yet completely memorized:
+ * - For Juz 29 & 30: descending, dailyAmount = JUZ_PER_PLAN, starting from the end of the Juz.
+ * - For Juz 1..28: ascending, dailyAmount = QUARTER_PAGE, by pages, starting from the first unmemorized page
+ *   at the beginning of that incomplete Juz.
  */
 export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
   dailyAmount: DailyAmount;
@@ -206,8 +205,28 @@ export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
   const uniquePages = [...new Set(oldMemorizedPages)]
     .filter((p) => p >= 1 && p <= 604)
     .sort((a, b) => a - b);
+  const oldSet = new Set(uniquePages);
 
-  if (uniquePages.length === 0) {
+  // البحث من نهاية المصحف (الجزء 30 نزولاً إلى الجزء 1) عن أول جزء لم يكتمل حفظه
+  let targetJuz: number | null = null;
+  for (let j = 30; j >= 1; j--) {
+    const range = JUZ_PAGES[j];
+    if (!range) continue;
+    let isComplete = true;
+    for (let p = range.start; p <= range.end; p++) {
+      if (!oldSet.has(p)) {
+        isComplete = false;
+        break;
+      }
+    }
+    if (!isComplete) {
+      targetJuz = j;
+      break;
+    }
+  }
+
+  // إذا كان الطالب قد أتم حفظ المصحف كاملاً
+  if (targetJuz === null) {
     return {
       dailyAmount: DailyAmount.QUARTER_PAGE,
       sevenCastlesStartMode: 'page',
@@ -217,105 +236,36 @@ export function suggestSmartDefaultPlanStart(oldMemorizedPages: number[]): {
     };
   }
 
-  const oldSet = new Set(uniquePages);
-  const ranges = compressPagesToRanges(uniquePages);
-
-  const findFirstUnmemorizedAscending = (): number => {
-    const scanStart = !oldSet.has(1) && oldSet.has(2) ? 2 : 1;
-    for (let p = scanStart; p <= 604; p++) {
-      if (!oldSet.has(p)) return p;
-    }
-    return 1;
-  };
-
-  const findFirstUnmemorizedDescending = (): number => {
-    const scanStart = !oldSet.has(604) && oldSet.has(603) ? 603 : 604;
-    for (let p = scanStart; p >= 1; p--) {
-      if (!oldSet.has(p)) return p;
-    }
-    return 604;
-  };
-
-  let preferEndSide = false;
-  const firstRange = ranges[0];
-  const lastRange = ranges[ranges.length - 1];
-
-  if (firstRange.start > 302) {
-    // Only memorized in the second half / end of the Mushaf
-    preferEndSide = true;
-  } else if (lastRange.end <= 302) {
-    // Only memorized in the first half / beginning of the Mushaf
-    preferEndSide = false;
-  } else if (ranges.length === 1) {
-    // Single contiguous block crossing the midpoint
-    if (firstRange.start <= 2 && lastRange.end < 604) {
-      preferEndSide = false;
-    } else if (lastRange.end >= 603 && firstRange.start > 2) {
-      preferEndSide = true;
-    } else {
-      const startHalfCount = uniquePages.filter((p) => p <= 302).length;
-      const endHalfCount = uniquePages.length - startHalfCount;
-      preferEndSide = endHalfCount > startHalfCount;
-    }
-  } else {
-    // Multiple ranges spanning both beginning and end of the Mushaf:
-    // Split at the largest unmemorized gap between consecutive ranges
-    let splitIdx = 0;
-    let maxGap = -1;
-    for (let i = 0; i < ranges.length - 1; i++) {
-      const gap = ranges[i + 1].start - ranges[i].end - 1;
-      if (gap > maxGap) {
-        maxGap = gap;
-        splitIdx = i;
-      }
-    }
-    let fromStartCount = 0;
-    for (let i = 0; i <= splitIdx; i++) {
-      fromStartCount += ranges[i].end - ranges[i].start + 1;
-    }
-    let fromEndCount = 0;
-    for (let i = splitIdx + 1; i < ranges.length; i++) {
-      fromEndCount += ranges[i].end - ranges[i].start + 1;
-    }
-    preferEndSide = fromEndCount > fromStartCount;
-  }
-
-  const rawStartPage = preferEndSide
-    ? findFirstUnmemorizedDescending()
-    : findFirstUnmemorizedAscending();
-  const juzNumber = getJuzForPage(rawStartPage);
-  const juzRange = JUZ_PAGES[juzNumber];
+  const juzRange = JUZ_PAGES[targetJuz];
 
   // للأجزاء 29 و 30: الافتراضي تنازلي ومقدار الحفظ "جزء لكل خطة"
-  if (juzNumber === 29 || juzNumber === 30) {
+  if (targetJuz === 29 || targetJuz === 30) {
     return {
       dailyAmount: DailyAmount.JUZ_PER_PLAN,
       sevenCastlesStartMode: 'juz',
-      juzNumber,
-      startPage: juzRange ? juzRange.end : rawStartPage,
+      juzNumber: targetJuz,
+      startPage: juzRange ? juzRange.end : targetJuz === 30 ? 604 : 581,
       isSevenCastlesDescending: true,
     };
   }
 
-  // لبقية الأجزاء (1 - 28): الافتراضي تصاعدي وبالصفحات ومقدار الحفظ ربع صفحة
-  let ascendingStartPage = rawStartPage;
-  if (preferEndSide && juzRange) {
-    // عند الوصول إلى جزء في النصف الآخر من جهة النهاية، نبدأ تصاعدياً من أول صفحة غير محفوظة في ذلك الجزء
-    let foundInJuz: number | null = null;
+  // لبقية الأجزاء (1 - 28): الافتراضي تصاعدي وبالصفحات ومقدار الحفظ ربع صفحة،
+  // والبداية من أول صفحة غير محفوظة بدءاً من بداية هذا الجزء
+  let startPage = juzRange ? juzRange.start : 1;
+  if (juzRange) {
     for (let p = juzRange.start; p <= juzRange.end; p++) {
       if (!oldSet.has(p)) {
-        foundInJuz = p;
+        startPage = p;
         break;
       }
     }
-    ascendingStartPage = foundInJuz ?? juzRange.start;
   }
 
   return {
     dailyAmount: DailyAmount.QUARTER_PAGE,
     sevenCastlesStartMode: 'page',
-    juzNumber: getJuzForPage(ascendingStartPage),
-    startPage: ascendingStartPage,
+    juzNumber: targetJuz,
+    startPage,
     isSevenCastlesDescending: false,
   };
 }

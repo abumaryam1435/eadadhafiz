@@ -1,10 +1,37 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { AppContext } from '../App';
-import { Student } from '../types';
+import { Student, UserRole } from '../types';
 import { getMemorizedPagesData, calculateStudentLevel, getCompletedJuzs, normalizeStudentLevel } from '../utils/pageUtils';
 import { formatAndCountJuzs, toEnglishDigits, formatRtlRange, toArabicDigits } from '../utils/juzUtils';
 import { surahNames, surahPagesMap, pageSurahsMap, getJuzPages, countQuranPages } from '../utils/quranData';
 import Modal from './Modal';
+import { DailyAmount } from '../seven-castles/types';
+import {
+  compressPagesToRanges,
+  expandOldMemorizationRanges,
+  suggestSmartDefaultPlanStart,
+} from '../seven-castles/sevenCastlesGenerator';
+import {
+  StudentSevenCastlesConfig,
+  StudentSevenCastlesConfigForm,
+  getNearestDateForWeekday,
+} from '../seven-castles/SevenCastlesFormControls';
+
+const ALLOWED_TEACHER_DAILY_AMOUNTS = new Set<string>([
+  DailyAmount.QUARTER_PAGE,
+  DailyAmount.HALF_PAGE,
+  DailyAmount.ONE_PAGE,
+  DailyAmount.TWO_PAGES,
+  DailyAmount.JUZ_PER_PLAN,
+]);
+
+const TEACHER_DAILY_AMOUNT_SHORT_LABELS: Record<string, string> = {
+  [DailyAmount.QUARTER_PAGE]: 'ربع صفحة',
+  [DailyAmount.HALF_PAGE]: 'نصف صفحة',
+  [DailyAmount.ONE_PAGE]: 'صفحة واحدة',
+  [DailyAmount.TWO_PAGES]: 'صفحتان',
+  [DailyAmount.JUZ_PER_PLAN]: 'جزء لكل خطة',
+};
 
 interface StudentProgressInfoProps {
   student: Student;
@@ -23,13 +50,86 @@ export const StudentProgressInfo: React.FC<StudentProgressInfoProps> = ({ studen
   const { 
     evaluations = [], 
     matns = [], 
-    allowTeacherEditOldMemorized = false, 
+    allowTeacherEditOldMemorized = false,
+    allowTeacherEditSevenCastlesPlan = false,
+    currentUser,
     updateStudent, 
     showToast 
   } = context || {};
 
   const pagesData = useMemo(() => getMemorizedPagesData(student, evaluations), [student, evaluations]);
   const studentLevel = normalizeStudentLevel(student.manualStudentLevel || student.manualLevel) || calculateStudentLevel(pagesData.totalCount);
+
+  // بيانات خطة القلاع السبع للطالب (افتراضياً من بداية الجزء الذي لم يكتمل حفظه من نهاية المصحف)
+  const sevenCastlesOldData = useMemo(() => {
+    const rawPages = Array.from(pagesData.totalSet).filter((p) => p >= 1 && p <= 604);
+    const oldRanges = compressPagesToRanges(rawPages);
+    const oldPages = expandOldMemorizationRanges(oldRanges);
+    const defaultConfig = suggestSmartDefaultPlanStart(oldPages);
+    return { oldRanges, oldPages, defaultConfig };
+  }, [pagesData.totalSet]);
+
+  const effectiveSevenCastlesConfig = useMemo<StudentSevenCastlesConfig>(() => {
+    const saved = student.sevenCastlesPlanConfig;
+    if (saved && typeof saved === 'object') {
+      const safeAmount = ALLOWED_TEACHER_DAILY_AMOUNTS.has(saved.dailyAmount)
+        ? (saved.dailyAmount as DailyAmount)
+        : DailyAmount.QUARTER_PAGE;
+      return {
+        dailyAmount: safeAmount,
+        sevenCastlesStartMode: saved.sevenCastlesStartMode === 'juz' ? 'juz' : 'page',
+        juzNumber: Math.min(30, Math.max(1, Number(saved.juzNumber) || sevenCastlesOldData.defaultConfig.juzNumber)),
+        startPage: Math.min(604, Math.max(1, Number(saved.startPage) || sevenCastlesOldData.defaultConfig.startPage)),
+        isSevenCastlesDescending: Boolean(saved.isSevenCastlesDescending),
+      };
+    }
+    return sevenCastlesOldData.defaultConfig;
+  }, [student.sevenCastlesPlanConfig, sevenCastlesOldData.defaultConfig]);
+
+  const [isEditingSevenCastlesPlan, setIsEditingSevenCastlesPlan] = useState<boolean>(false);
+  const [draftSevenCastlesConfig, setDraftSevenCastlesConfig] = useState<StudentSevenCastlesConfig>(
+    effectiveSevenCastlesConfig
+  );
+  const [isSavingSevenCastlesPlan, setIsSavingSevenCastlesPlan] = useState<boolean>(false);
+
+  const openSevenCastlesPlanModal = () => {
+    setDraftSevenCastlesConfig(effectiveSevenCastlesConfig);
+    setIsEditingSevenCastlesPlan(true);
+  };
+
+  const handleSaveSevenCastlesPlan = () => {
+    if (!updateStudent) return;
+    setIsSavingSevenCastlesPlan(true);
+    try {
+      const updatedRole: 'teacher' | 'supervisor' =
+        currentUser?.role === UserRole.SUPERVISOR ? 'supervisor' : 'teacher';
+      updateStudent({
+        ...student,
+        sevenCastlesPlanConfig: {
+          dailyAmount: draftSevenCastlesConfig.dailyAmount,
+          sevenCastlesStartMode: draftSevenCastlesConfig.sevenCastlesStartMode,
+          juzNumber: draftSevenCastlesConfig.juzNumber,
+          startPage: draftSevenCastlesConfig.startPage,
+          isSevenCastlesDescending: draftSevenCastlesConfig.isSevenCastlesDescending,
+          updatedByTeacherId: currentUser?.id,
+          updatedByTeacherName: currentUser?.name,
+          updatedByRole: updatedRole,
+          updatedAt: Date.now(),
+        },
+        updatedAt: Date.now(),
+      });
+      setIsEditingSevenCastlesPlan(false);
+      if (showToast) {
+        showToast(`✅ تم حفظ إعدادات خطة القلاع السبع للطالب "${student.name}" بنجاح.`, 'success');
+      }
+    } finally {
+      setIsSavingSevenCastlesPlan(false);
+    }
+  };
+
+  const handleResetSevenCastlesPlanToDefault = () => {
+    setDraftSevenCastlesConfig(sevenCastlesOldData.defaultConfig);
+  };
   
   // State for editor mode and tabs
   const [isEditingRanges, setIsEditingRanges] = useState<boolean>(false);
@@ -799,27 +899,112 @@ export const StudentProgressInfo: React.FC<StudentProgressInfoProps> = ({ studen
         </Modal>
       )}
 
+      {/* نافذة إعداد خطة القلاع السبع للطالب (تظهر للمعلم عند تفعيل المشرف للصلاحية) */}
+      {allowTeacherEditSevenCastlesPlan && isEditingSevenCastlesPlan && (
+        <Modal
+          isOpen={isEditingSevenCastlesPlan}
+          onClose={() => setIsEditingSevenCastlesPlan(false)}
+          title={
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xl shrink-0">🏰</span>
+              <div className="min-w-0">
+                <h3 className="font-black text-sm sm:text-base text-amber-950 dark:text-amber-100 leading-tight truncate">
+                  إعداد خطة القلاع السبع
+                </h3>
+                <p className="text-[11px] text-amber-700 dark:text-amber-400 font-bold leading-tight mt-0.5 truncate">
+                  الطالب: {student.name}
+                </p>
+              </div>
+            </div>
+          }
+          maxWidth="max-w-xl sm:max-w-2xl"
+        >
+          <div className="space-y-3.5 text-right" dir="rtl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-2xl p-3">
+              <p className="text-[11px] sm:text-xs font-bold text-amber-900 dark:text-amber-200 leading-relaxed">
+                حدّد مقدار الحفظ الجديد وبداية الخطة المناسبة للطالب؛ وستظهر اختياراتك مباشرة للمشرف في تبويب خطط القلاع السبع.
+              </p>
+              <button
+                type="button"
+                onClick={handleResetSevenCastlesPlanToDefault}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-slate-700 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[11px] font-extrabold transition-all active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                ↺ البداية الافتراضية
+              </button>
+            </div>
+
+            <div className="max-h-[58dvh] overflow-y-auto overscroll-contain pl-0.5 custom-scrollbar">
+              <StudentSevenCastlesConfigForm
+                studentName={student.name}
+                oldMemorizationRanges={sevenCastlesOldData.oldRanges}
+                oldMemorizedPages={sevenCastlesOldData.oldPages}
+                config={draftSevenCastlesConfig}
+                startDate={getNearestDateForWeekday(5)}
+                onChange={setDraftSevenCastlesConfig}
+                showSystemInfo={false}
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                onClick={() => setIsEditingSevenCastlesPlan(false)}
+                disabled={isSavingSevenCastlesPlan}
+                className="min-h-[42px] px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-gray-700 dark:text-gray-200 text-xs sm:text-sm font-bold transition-all cursor-pointer sm:w-32"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveSevenCastlesPlan}
+                disabled={isSavingSevenCastlesPlan}
+                className="min-h-[42px] flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-black shadow-md active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                <span>{isSavingSevenCastlesPlan ? 'جاري الحفظ...' : '💾 حفظ إعدادات الخطة'}</span>
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       <div className="flex flex-col gap-2 my-1.5 bg-gray-50/90 dark:bg-gray-800/60 p-2.5 sm:p-3 rounded-2xl border border-gray-200/80 dark:border-gray-700 shadow-2xs">
-        {/* الهيدر مع المستوى وزر التعديل الوحيد */}
-        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-gray-200/70 dark:border-gray-700/70">
-          <div className="flex items-center gap-1.5 flex-wrap">
+        {/* الهيدر مع المستوى وأزرار الصلاحيات المتاحة للمعلم */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pb-1.5 border-b border-gray-200/70 dark:border-gray-700/70">
+          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
             <span className="text-xs font-black text-gray-800 dark:text-gray-200">📊 تقدم الطالب:</span>
             <span className="bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md font-bold text-[11px]">
               {studentLevel}
             </span>
           </div>
-          {allowTeacherEditOldMemorized && (
-            <button
-              type="button"
-              onClick={() => {
-                parseCurrentStudentRanges();
-                setIsEditingRanges(true);
-              }}
-              className="text-[10px] font-bold px-2 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 touch-manipulation bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 shrink-0"
-              title="تعديل المحفوظ القديم للطالب"
-            >
-              <span>✏️ تعديل المحفوظ</span>
-            </button>
+          {(allowTeacherEditOldMemorized || allowTeacherEditSevenCastlesPlan) && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {allowTeacherEditOldMemorized && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    parseCurrentStudentRanges();
+                    setIsEditingRanges(true);
+                  }}
+                  className="text-[10.5px] sm:text-[11px] font-bold px-2.5 py-1 min-h-[28px] rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 touch-manipulation bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 shrink-0 whitespace-nowrap"
+                  title="تعديل المحفوظ القديم للطالب"
+                >
+                  <span>✏️ تعديل المحفوظ</span>
+                </button>
+              )}
+              {allowTeacherEditSevenCastlesPlan && (
+                <button
+                  type="button"
+                  onClick={openSevenCastlesPlanModal}
+                  className="text-[10.5px] sm:text-[11px] font-bold px-2.5 py-1 min-h-[28px] rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 touch-manipulation bg-amber-100 hover:bg-amber-200 text-amber-950 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shrink-0 whitespace-nowrap"
+                  title="تحديد مقدار الحفظ الجديد وبداية خطة القلاع السبع للطالب"
+                >
+                  <span>🏰 خطة الحفظ</span>
+                  {student.sevenCastlesPlanConfig && (
+                    <span className="text-emerald-700 dark:text-emerald-400 font-black">✓</span>
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -873,6 +1058,32 @@ export const StudentProgressInfo: React.FC<StudentProgressInfoProps> = ({ studen
             </div>
           </div>
         </div>
+
+        {/* شريط ملخص خطة القلاع السبع عند تفعيل الصلاحية للمعلم */}
+        {allowTeacherEditSevenCastlesPlan && (
+          <button
+            type="button"
+            onClick={openSevenCastlesPlanModal}
+            className="w-full text-right bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 border border-amber-300/80 dark:border-amber-700/60 rounded-xl px-2.5 py-2 transition-all active:scale-[0.99] cursor-pointer flex flex-wrap items-center justify-between gap-1.5"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-amber-950 dark:text-amber-200 min-w-0">
+              <span className="shrink-0">🏰 خطة القلاع:</span>
+              <span className="bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 text-[10.5px] font-black text-amber-900 dark:text-amber-300">
+                {TEACHER_DAILY_AMOUNT_SHORT_LABELS[effectiveSevenCastlesConfig.dailyAmount] || 'ربع صفحة'}
+              </span>
+              <span className="bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 text-[10.5px] font-black text-emerald-800 dark:text-emerald-300">
+                البداية: ج {toArabicDigits(effectiveSevenCastlesConfig.juzNumber)} • ص {toArabicDigits(effectiveSevenCastlesConfig.startPage)} ({effectiveSevenCastlesConfig.isSevenCastlesDescending ? 'تنازلي' : 'تصاعدي'})
+              </span>
+            </div>
+            <span className={`text-[10px] font-black px-2 py-0.5 rounded-md shrink-0 ${
+              student.sevenCastlesPlanConfig
+                ? 'bg-emerald-600 text-white'
+                : 'bg-amber-200/80 text-amber-950 dark:bg-amber-900/60 dark:text-amber-200'
+            }`}>
+              {student.sevenCastlesPlanConfig ? '✓ تم التحديد (تعديل)' : 'افتراضي (تعديل)'}
+            </span>
+          </button>
+        )}
       </div>
     </>
   );

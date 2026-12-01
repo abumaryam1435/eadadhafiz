@@ -1,17 +1,23 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import JSZip from 'jszip';
 import {
+  Archive,
   BookOpen,
   Check,
+  CheckSquare,
   ChevronDown,
   Copy,
   Download,
   ExternalLink,
+  FileDown,
   Loader2,
   MessageCircle,
   RotateCcw,
   Settings2,
   Share2,
+  Square,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -214,6 +220,8 @@ export const SevenCastlesPlansTab: React.FC = () => {
   const customLogo = context?.customLogo || null;
   const appName = context?.appName || 'إعداد حافظ';
   const showToast = context?.showToast;
+  const updateStudent = context?.updateStudent;
+  const currentUser = context?.currentUser;
 
   const [sharedSettings, setSharedSettings] = useState<SevenCastlesSharedSettings>(() =>
     loadSharedSettings()
@@ -226,11 +234,15 @@ export const SevenCastlesPlansTab: React.FC = () => {
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedHalaqaIds, setSelectedHalaqaIds] = useState<string[]>([]);
   const [halaqaSearch, setHalaqaSearch] = useState('');
+  const [onlyTeacherConfigured, setOnlyTeacherConfigured] = useState<boolean>(false);
   const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null);
   const [configModalStudentId, setConfigModalStudentId] = useState<number | null>(null);
   const [openAmountMenuStudentId, setOpenAmountMenuStudentId] = useState<number | null>(null);
   const [openStartMenuStudentId, setOpenStartMenuStudentId] = useState<number | null>(null);
   const [copiedStudentId, setCopiedStudentId] = useState<number | null>(null);
+  const [batchSelectedIds, setBatchSelectedIds] = useState<number[]>([]);
+  const [isBatchMenuOpen, setIsBatchMenuOpen] = useState<boolean>(false);
+  const cancelBatchExportRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (configModalStudentId === null) return;
@@ -249,21 +261,27 @@ export const SevenCastlesPlansTab: React.FC = () => {
   }, [configModalStudentId]);
 
   useEffect(() => {
-    if (openAmountMenuStudentId === null && openStartMenuStudentId === null) return;
+    if (openAmountMenuStudentId === null && openStartMenuStudentId === null && !isBatchMenuOpen) return;
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.closest('[data-amount-dropdown]') || target.closest('[data-start-dropdown]'))) {
+      if (
+        target &&
+        (target.closest('[data-amount-dropdown]') ||
+          target.closest('[data-start-dropdown]') ||
+          target.closest('[data-batch-dropdown]'))
+      ) {
         return;
       }
       setOpenAmountMenuStudentId(null);
       setOpenStartMenuStudentId(null);
+      setIsBatchMenuOpen(false);
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [openAmountMenuStudentId, openStartMenuStudentId]);
+  }, [openAmountMenuStudentId, openStartMenuStudentId, isBatchMenuOpen]);
   const [busyState, setBusyState] = useState<{
-    studentId: number;
-    action: 'pdf' | 'whatsapp' | 'copy';
+    studentId: number | 'batch';
+    action: 'pdf' | 'whatsapp' | 'copy' | 'batch_pdf';
     message: string;
     step: number;
     total: number;
@@ -379,6 +397,11 @@ export const SevenCastlesPlansTab: React.FC = () => {
     }));
   }, [sortedAllStudents, selectedHalaqaIds]);
 
+  const teacherConfiguredCount = useMemo(
+    () => sortedAllStudents.filter((s) => s.sevenCastlesPlanConfig?.updatedByRole === 'teacher').length,
+    [sortedAllStudents]
+  );
+
   const filteredStudents = useMemo(() => {
     const hasHalaqaFilter =
       selectedHalaqaIds.length > 0 && !selectedHalaqaIds.includes('ALL');
@@ -392,19 +415,69 @@ export const SevenCastlesPlansTab: React.FC = () => {
       if (hasStudentFilter && !selectedStudentIds.includes(String(st.id))) {
         return false;
       }
+      if (onlyTeacherConfigured && st.sevenCastlesPlanConfig?.updatedByRole !== 'teacher') {
+        return false;
+      }
       return true;
     });
-  }, [sortedAllStudents, selectedHalaqaIds, selectedStudentIds]);
+  }, [sortedAllStudents, selectedHalaqaIds, selectedStudentIds, onlyTeacherConfigured]);
+
+  const batchSelectedSet = useMemo(() => new Set(batchSelectedIds), [batchSelectedIds]);
+
+  const selectedFilteredStudents = useMemo(
+    () => filteredStudents.filter((s) => batchSelectedSet.has(s.id)),
+    [filteredStudents, batchSelectedSet]
+  );
+
+  const batchTargetStudents = useMemo(
+    () => (selectedFilteredStudents.length > 0 ? selectedFilteredStudents : filteredStudents),
+    [selectedFilteredStudents, filteredStudents]
+  );
+
+  const allFilteredSelected =
+    filteredStudents.length > 0 && selectedFilteredStudents.length === filteredStudents.length;
+
+  const toggleStudentBatchSelect = (studentId: number) => {
+    setBatchSelectedIds((prev) =>
+      prev.includes(studentId) ? prev.filter((id) => id !== studentId) : [...prev, studentId]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredStudents.map((s) => s.id));
+      setBatchSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      const merged = new Set(batchSelectedIds);
+      filteredStudents.forEach((s) => merged.add(s.id));
+      setBatchSelectedIds(Array.from(merged));
+    }
+  };
 
   const hasActiveFilters =
     (selectedStudentIds.length > 0 && !selectedStudentIds.includes('ALL')) ||
-    (selectedHalaqaIds.length > 0 && !selectedHalaqaIds.includes('ALL'));
+    (selectedHalaqaIds.length > 0 && !selectedHalaqaIds.includes('ALL')) ||
+    onlyTeacherConfigured;
 
   const getEffectiveConfig = (student: Student): StudentSevenCastlesConfig => {
+    const mem = studentMemMap.get(student.id);
+    const fallback = mem ? mem.defaultConfig : buildDefaultStudentConfig([]);
+    const synced = student.sevenCastlesPlanConfig;
+    if (synced && typeof synced === 'object') {
+      const safeAmount = ALLOWED_DAILY_AMOUNTS.has(synced.dailyAmount as DailyAmount)
+        ? (synced.dailyAmount as DailyAmount)
+        : DailyAmount.QUARTER_PAGE;
+      return {
+        dailyAmount: safeAmount,
+        sevenCastlesStartMode: synced.sevenCastlesStartMode === 'juz' ? 'juz' : 'page',
+        juzNumber: Math.min(30, Math.max(1, Number(synced.juzNumber) || fallback.juzNumber)),
+        startPage: Math.min(604, Math.max(1, Number(synced.startPage) || fallback.startPage)),
+        isSevenCastlesDescending: Boolean(synced.isSevenCastlesDescending),
+      };
+    }
     const saved = studentConfigs[student.id];
     if (saved) return saved;
-    const mem = studentMemMap.get(student.id);
-    return mem ? mem.defaultConfig : buildDefaultStudentConfig([]);
+    return fallback;
   };
 
   const updateStudentConfig = (studentId: number, next: StudentSevenCastlesConfig) => {
@@ -412,6 +485,24 @@ export const SevenCastlesPlansTab: React.FC = () => {
       ...prev,
       [studentId]: next,
     }));
+    const targetStudent = students.find((s) => s.id === studentId);
+    if (targetStudent && updateStudent) {
+      updateStudent({
+        ...targetStudent,
+        sevenCastlesPlanConfig: {
+          dailyAmount: next.dailyAmount,
+          sevenCastlesStartMode: next.sevenCastlesStartMode,
+          juzNumber: next.juzNumber,
+          startPage: next.startPage,
+          isSevenCastlesDescending: next.isSevenCastlesDescending,
+          updatedByTeacherId: currentUser?.id,
+          updatedByTeacherName: currentUser?.name,
+          updatedByRole: 'supervisor',
+          updatedAt: Date.now(),
+        },
+        updatedAt: Date.now(),
+      });
+    }
   };
 
   const resetStudentConfigToSuggested = (student: Student) => {
@@ -420,6 +511,13 @@ export const SevenCastlesPlansTab: React.FC = () => {
       delete next[student.id];
       return next;
     });
+    if (updateStudent && student.sevenCastlesPlanConfig) {
+      updateStudent({
+        ...student,
+        sevenCastlesPlanConfig: null,
+        updatedAt: Date.now(),
+      });
+    }
     showToast?.(`تمت إعادة اقتراح البداية تلقائياً للطالب ${student.name}`, 'info');
   };
 
@@ -522,6 +620,122 @@ export const SevenCastlesPlansTab: React.FC = () => {
       console.error('Failed to export Seven Castles PDF:', err);
       showToast?.('حدث خطأ أثناء تصدير ملف الـ PDF', 'error');
     } finally {
+      setBusyState(null);
+    }
+  };
+
+  const handleBatchExportPdf = async (mode: 'zip' | 'direct') => {
+    if (busyState) return;
+    if (!ensureStartDateValid()) return;
+    const targets = batchTargetStudents;
+    if (targets.length === 0) {
+      showToast?.('لا يوجد طلاب محددون للتصدير', 'info');
+      return;
+    }
+
+    setIsBatchMenuOpen(false);
+
+    if (targets.length === 1) {
+      await handleExportPdf(targets[0]);
+      return;
+    }
+
+    cancelBatchExportRef.current = false;
+    const totalStudents = targets.length;
+    const zip = mode === 'zip' ? new JSZip() : null;
+    const usedNames = new Set<string>();
+    let exportedCount = 0;
+
+    setBusyState({
+      studentId: 'batch',
+      action: 'batch_pdf',
+      message: `جاري تجهيز تصدير خطط (${totalStudents}) طالب...`,
+      step: 0,
+      total: totalStudents,
+    });
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (cancelBatchExportRef.current) break;
+        const st = targets[i];
+        setBusyState({
+          studentId: 'batch',
+          action: 'batch_pdf',
+          message: `جاري إنشاء خطة (${i + 1} من ${totalStudents}): ${st.name}`,
+          step: i,
+          total: totalStudents,
+        });
+
+        const plan = buildPlanForStudent(st);
+        const generated = await generateSevenCastlesPdf(plan, {
+          style: sharedSettings.pdfStyle,
+          logoUrl: resolvedLogoUrl,
+          appName,
+        });
+
+        if (cancelBatchExportRef.current) break;
+
+        let uniqueFileName = generated.fileName;
+        if (usedNames.has(uniqueFileName)) {
+          const suffix = st.studentNumber ?? st.id;
+          uniqueFileName = uniqueFileName.replace(/\.pdf$/i, `_${suffix}.pdf`);
+        }
+        usedNames.add(uniqueFileName);
+
+        if (mode === 'zip' && zip) {
+          zip.file(uniqueFileName, generated.blob);
+        } else {
+          generated.pdf.save(uniqueFileName);
+          // مهلة قصيرة بين التنزيلات المتتالية لمنع المتصفح من حظر التنزيلات المتعددة
+          if (i < targets.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+          }
+        }
+        exportedCount++;
+        setBusyState({
+          studentId: 'batch',
+          action: 'batch_pdf',
+          message: `تم تجهيز (${exportedCount} من ${totalStudents}): ${st.name}`,
+          step: exportedCount,
+          total: totalStudents,
+        });
+      }
+
+      if (cancelBatchExportRef.current) {
+        showToast?.(`تم إيقاف التصدير الجماعي بعد تجهيز ${exportedCount} خطة`, 'info');
+        return;
+      }
+
+      if (mode === 'zip' && zip && exportedCount > 0) {
+        setBusyState({
+          studentId: 'batch',
+          action: 'batch_pdf',
+          message: `جاري ضغط (${exportedCount}) ملف PDF في ملف واحد...`,
+          step: totalStudents,
+          total: totalStudents,
+        });
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const zipUrl = URL.createObjectURL(zipBlob);
+        const a = document.createElement('a');
+        a.href = zipUrl;
+        a.download = `خطط_القلاع_السبع_${sharedSettings.startDate || 'الطلاب'}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(zipUrl), 10000);
+      }
+
+      showToast?.(
+        mode === 'zip'
+          ? `✅ تم تصدير ملف ZIP يحتوي على ${exportedCount} ملف PDF مستقل باسم كل طالب`
+          : `✅ تم تحميل ${exportedCount} ملف PDF مستقل باسم كل طالب بنجاح`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Failed to batch export Seven Castles PDFs:', err);
+      showToast?.('حدث خطأ أثناء التصدير الجماعي للخطط', 'error');
+    } finally {
+      cancelBatchExportRef.current = false;
       setBusyState(null);
     }
   };
@@ -687,6 +901,13 @@ export const SevenCastlesPlansTab: React.FC = () => {
       delete next[student.id];
       return next;
     });
+    if (updateStudent && student.sevenCastlesPlanConfig) {
+      updateStudent({
+        ...student,
+        sevenCastlesPlanConfig: null,
+        updatedAt: Date.now(),
+      });
+    }
     setOpenStartMenuStudentId(null);
   };
 
@@ -848,25 +1069,38 @@ export const SevenCastlesPlansTab: React.FC = () => {
       {/* Global Export Progress Banner */}
       {busyState && (
         <div className="bg-emerald-900 dark:bg-emerald-950 text-white rounded-2xl p-3.5 shadow-lg border border-emerald-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-fade-in">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Loader2 className="w-5 h-5 animate-spin text-amber-300 shrink-0" />
-            <span className="text-xs sm:text-sm font-bold">{busyState.message}</span>
+            <span className="text-xs sm:text-sm font-bold truncate">{busyState.message}</span>
           </div>
-          {busyState.total > 1 && (
-            <div className="flex items-center gap-2 sm:w-56">
-              <div className="flex-1 h-2 bg-white/15 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-amber-400 rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.min(100, Math.round((busyState.step / busyState.total) * 100))}%`,
-                  }}
-                />
+          <div className="flex items-center gap-2.5 shrink-0">
+            {busyState.total > 1 && (
+              <div className="flex items-center gap-2 flex-1 sm:flex-initial sm:w-48">
+                <div className="flex-1 h-2 bg-white/15 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.round((busyState.step / busyState.total) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <span className="text-[11px] font-black text-amber-300 shrink-0">
+                  {busyState.step}/{busyState.total}
+                </span>
               </div>
-              <span className="text-[11px] font-black text-amber-300 shrink-0">
-                {busyState.step}/{busyState.total}
-              </span>
-            </div>
-          )}
+            )}
+            {busyState.action === 'batch_pdf' && (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelBatchExportRef.current = true;
+                }}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                إلغاء
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -913,8 +1147,8 @@ export const SevenCastlesPlansTab: React.FC = () => {
         </div>
       )}
 
-      {/* Search & Multi-Select Filter Toolbar (Matching ReportsTable FilterItem style) */}
-      <div className="bg-white dark:bg-[#1A1A1A] border border-[#1A2E1A]/10 dark:border-white/10 rounded-3xl p-4 shadow-sm relative z-40">
+      {/* Search & Multi-Select Filter Toolbar + Batch Export Controls */}
+      <div className="bg-white dark:bg-[#1A1A1A] border border-[#1A2E1A]/10 dark:border-white/10 rounded-3xl p-3.5 sm:p-4 shadow-sm relative z-40 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] gap-3 items-end">
           <FilterItem
             id="seven-castles-student"
@@ -940,7 +1174,7 @@ export const SevenCastlesPlansTab: React.FC = () => {
             setOpenDropdown={setOpenFilterDropdown}
           />
 
-          <div className="flex items-center justify-between sm:justify-end gap-2">
+          <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
             {hasActiveFilters && (
               <button
                 type="button"
@@ -949,6 +1183,7 @@ export const SevenCastlesPlansTab: React.FC = () => {
                   setSelectedHalaqaIds([]);
                   setStudentSearch('');
                   setHalaqaSearch('');
+                  setOnlyTeacherConfigured(false);
                 }}
                 className="h-10 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/50 text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
@@ -961,6 +1196,123 @@ export const SevenCastlesPlansTab: React.FC = () => {
               <Users className="w-4 h-4" />
               <span>{filteredStudents.length} طالب</span>
             </div>
+          </div>
+        </div>
+
+        {/* شريط التحديد والتصدير الجماعي المتجاوب مع الهاتف والحاسوب */}
+        <div className="pt-3 border-t border-gray-100 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={filteredStudents.length === 0}
+              onClick={toggleSelectAllFiltered}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 disabled:opacity-40 ${
+                allFilteredSelected
+                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                  : 'bg-gray-50 hover:bg-gray-100 dark:bg-white/5 dark:hover:bg-white/10 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-white/10'
+              }`}
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="w-4 h-4 shrink-0" />
+              ) : (
+                <Square className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {allFilteredSelected
+                  ? `إلغاء تحديد الكل (${selectedFilteredStudents.length})`
+                  : selectedFilteredStudents.length > 0
+                    ? `تحديد الكل (محدد ${selectedFilteredStudents.length})`
+                    : `تحديد الكل (${filteredStudents.length})`}
+              </span>
+            </button>
+
+            {teacherConfiguredCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyTeacherConfigured((prev) => !prev)}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 ${
+                  onlyTeacherConfigured
+                    ? 'bg-teal-600 text-white border-teal-700 shadow-xs'
+                    : 'bg-teal-50/80 hover:bg-teal-100/80 dark:bg-teal-950/30 dark:hover:bg-teal-950/50 text-teal-800 dark:text-teal-300 border-teal-200/80 dark:border-teal-800/50'
+                }`}
+                title="تصفية الطلاب الذين قام معلموهم بتحديد مقدار الحفظ وبداية الخطة"
+              >
+                <UserCheck className="w-4 h-4 shrink-0" />
+                <span>أعدّها المعلمون ({teacherConfiguredCount})</span>
+              </button>
+            )}
+          </div>
+
+          {/* زر تصدير الخطط دفعة واحدة (ملف PDF مستقل باسم كل طالب) */}
+          <div className="relative w-full sm:w-auto" data-batch-dropdown>
+            <button
+              type="button"
+              disabled={!!busyState || batchTargetStudents.length === 0}
+              onClick={() => {
+                if (batchTargetStudents.length === 1) {
+                  handleBatchExportPdf('direct');
+                } else {
+                  setIsBatchMenuOpen((prev) => !prev);
+                }
+              }}
+              className="w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-black bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 disabled:opacity-50 text-white shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {busyState?.action === 'batch_pdf' ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {selectedFilteredStudents.length > 0
+                  ? `تصدير خطط المحددين (${selectedFilteredStudents.length})`
+                  : `تصدير الخطط دفعة واحدة (${batchTargetStudents.length})`}
+              </span>
+              {batchTargetStudents.length > 1 && (
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${
+                    isBatchMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              )}
+            </button>
+
+            {isBatchMenuOpen && batchTargetStudents.length > 1 && (
+              <div className="absolute right-0 sm:right-auto sm:left-0 mt-1.5 w-full sm:w-80 bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-white/15 rounded-2xl shadow-2xl p-2 z-50 space-y-1.5">
+                <div className="px-2.5 py-1 text-[11px] font-extrabold text-gray-500 dark:text-gray-400">
+                  تصدير ({batchTargetStudents.length}) خطة — ملف PDF مستقل باسم كل طالب:
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleBatchExportPdf('zip')}
+                  className="w-full p-2.5 rounded-xl bg-emerald-50/90 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/50 text-right transition-all cursor-pointer flex items-start gap-2.5"
+                >
+                  <Archive className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-black text-emerald-900 dark:text-emerald-200">
+                      ملف مضغوط ZIP (موصى به)
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-emerald-700/90 dark:text-emerald-300/80 leading-snug mt-0.5">
+                      يحوي ملف PDF مستقل باسم كل طالب — مضمون على الهاتف والحاسوب بدون حظر المتصفح
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBatchExportPdf('direct')}
+                  className="w-full p-2.5 rounded-xl bg-amber-50/90 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/50 text-right transition-all cursor-pointer flex items-start gap-2.5"
+                >
+                  <FileDown className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-black text-amber-950 dark:text-amber-200">
+                      تحميل ملفات PDF مباشرة واحداً تلو الآخر
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-amber-800/90 dark:text-amber-300/80 leading-snug mt-0.5">
+                      ينزّل ملف PDF مستقل لكل طالب مباشرة في مجلد التنزيلات (مناسب للحاسوب)
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -997,18 +1349,38 @@ export const SevenCastlesPlansTab: React.FC = () => {
               'ربع صفحة';
             const cardAccent =
               STUDENT_CARD_ACCENTS[studentIdx % STUDENT_CARD_ACCENTS.length];
+            const isBatchSelected = batchSelectedSet.has(student.id);
+            const isConfiguredByTeacher =
+              student.sevenCastlesPlanConfig?.updatedByRole === 'teacher';
+            const teacherEditorName =
+              student.sevenCastlesPlanConfig?.updatedByTeacherName || halaqaInfo?.teacherName || '';
 
             return (
               <div
                 key={student.id}
                 className={`bg-white dark:bg-[#1A1A1A] border rounded-3xl transition-all relative ${cardAccent.card} ${
+                  isBatchSelected ? 'ring-2 ring-emerald-500/80 dark:ring-emerald-400/80' : ''
+                } ${
                   isAmountMenuOpen || isStartMenuOpen ? 'z-30' : 'z-0'
                 }`}
               >
                 {/* Student Card Main Section */}
                 <div className="p-3.5 sm:p-4 space-y-3">
-                  {/* Top Row: Student Identity + Halaqa */}
-                  <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+                  {/* Top Row: Selection Checkbox + Student Identity + Halaqa */}
+                  <div className="flex items-start gap-2 sm:gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleStudentBatchSelect(student.id)}
+                      aria-label={isBatchSelected ? `إلغاء تحديد ${student.name}` : `تحديد ${student.name} للتصدير الجماعي`}
+                      title={isBatchSelected ? 'إلغاء التحديد للتصدير الجماعي' : 'تحديد للتصدير الجماعي'}
+                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border-2 flex items-center justify-center shrink-0 mt-1 transition-all cursor-pointer active:scale-90 ${
+                        isBatchSelected
+                          ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                          : 'bg-gray-50 dark:bg-white/5 border-gray-300 dark:border-white/20 text-transparent hover:border-emerald-500'
+                      }`}
+                    >
+                      <Check className="w-4 h-4 stroke-[3]" />
+                    </button>
                     <div
                       className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center shrink-0 shadow-xs mt-0.5 ${cardAccent.badge}`}
                     >
@@ -1020,6 +1392,17 @@ export const SevenCastlesPlansTab: React.FC = () => {
                           {student.name}
                         </h4>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {isConfiguredByTeacher && (
+                            <span
+                              className="text-[10px] sm:text-[11px] font-black px-2 py-0.5 rounded-lg bg-teal-600 text-white shadow-2xs inline-flex items-center gap-1"
+                              title={teacherEditorName ? `تم تحديد خطة الطالب بواسطة المعلم: ${teacherEditorName}` : 'تم تحديد خطة الطالب بواسطة المعلم'}
+                            >
+                              <UserCheck className="w-3 h-3 shrink-0" />
+                              <span>
+                                أعدّها المعلم{teacherEditorName ? `: ${teacherEditorName}` : ''}
+                              </span>
+                            </span>
+                          )}
                           {halaqaInfo?.name && (
                             <span className="text-[10.5px] sm:text-[11px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/40">
                               {halaqaInfo.name}

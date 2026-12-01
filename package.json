@@ -22,6 +22,7 @@
     "html2pdf.js": "^0.14.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.34.0",
     "naqqash": "^0.2.0",
     "react": "^19.2.1",

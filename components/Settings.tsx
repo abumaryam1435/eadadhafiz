@@ -71,6 +71,8 @@ export const Settings: React.FC = () => {
   const setIsNewStudentTestActive = context?.setIsNewStudentTestActive || (() => {});
   const allowTeacherEditOldMemorized = context?.allowTeacherEditOldMemorized || false;
   const setAllowTeacherEditOldMemorized = context?.setAllowTeacherEditOldMemorized || (() => {});
+  const allowTeacherEditSevenCastlesPlan = context?.allowTeacherEditSevenCastlesPlan || false;
+  const setAllowTeacherEditSevenCastlesPlan = context?.setAllowTeacherEditSevenCastlesPlan || (() => {});
   const newStudentTestScore = context?.newStudentTestScore ?? 100;
   const setNewStudentTestScore = context?.setNewStudentTestScore || (() => {});
   const newStudentPassingRate = context?.newStudentPassingRate ?? 70;
@@ -1001,6 +1003,47 @@ export const Settings: React.FC = () => {
               </div>
               <span className={`text-xs font-bold px-3.5 py-1.5 rounded-xl whitespace-nowrap ${allowTeacherEditOldMemorized ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800' : 'bg-gray-100 text-gray-500 dark:bg-gray-600'}`}>
                 {allowTeacherEditOldMemorized ? 'مفعل حالياً' : 'معطل'}
+              </span>
+            </div>
+          </div>
+
+          {/* تفعيل إعداد خطة القلاع السبع للمعلم */}
+          <div className="bg-gray-50 p-6 rounded-3xl border border-gray-100 dark:bg-slate-800/50 dark:border-slate-700">
+            <h4 className="text-lg font-black text-gray-800 mb-4 dark:text-gray-200 flex items-center gap-2">
+              <span className="text-xl">🏰</span>
+              إعداد خطة القلاع السبع للطلاب (صلاحية المعلم)
+            </h4>
+            <div className="bg-white dark:bg-slate-700 p-5 rounded-2xl border border-gray-200 dark:border-slate-600 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex-1">
+                <label className="inline-flex items-center cursor-pointer">
+                  <div className="relative" dir="ltr">
+                    <input
+                      type="checkbox"
+                      className="sr-only peer"
+                      checked={allowTeacherEditSevenCastlesPlan}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAllowTeacherEditSevenCastlesPlan(checked);
+                        showToast(
+                          checked
+                            ? '✅ تم تفعيل صلاحية تحديد مقدار الحفظ وبداية خطة القلاع السبع للمعلمين'
+                            : 'تم تعطيل صلاحية إعداد خطة القلاع السبع للمعلمين',
+                          'info'
+                        );
+                      }}
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-amber-600"></div>
+                  </div>
+                  <span className="mr-3 text-sm font-bold text-gray-700 dark:text-gray-300">
+                    إتاحة تحديد مقدار الحفظ الجديد وبداية الخطة (بالجزء أو الصفحة) للمعلم في شاشة تقييم الطالب
+                  </span>
+                </label>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 mr-14">
+                  عند التفعيل، سيتمكن المعلم من اختيار مقدار الحفظ الجديد (ربع صفحة، نصف صفحة، صفحة، صفحتان، جزء لكل خطة) وتحديد بداية الخطة لكل طالب، وتظهر تعديلات المعلمين تلقائياً للمشرف في تبويب خطط القلاع السبع لتصديرها.
+                </p>
+              </div>
+              <span className={`text-xs font-bold px-3.5 py-1.5 rounded-xl whitespace-nowrap ${allowTeacherEditSevenCastlesPlan ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800' : 'bg-gray-100 text-gray-500 dark:bg-gray-600'}`}>
+                {allowTeacherEditSevenCastlesPlan ? 'مفعل حالياً' : 'معطل'}
               </span>
             </div>
           </div>

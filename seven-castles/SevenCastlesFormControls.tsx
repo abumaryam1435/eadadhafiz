@@ -136,41 +136,41 @@ export const SevenCastlesSharedSettingsBar: React.FC<SharedSettingsBarProps> = (
         </div>
 
         {/* PDF Style Switcher */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-gray-50 dark:bg-white/5 p-1 rounded-xl border border-gray-200/70 dark:border-white/10">
+        <div className="w-full sm:w-auto flex flex-wrap items-center gap-1.5 bg-gray-50 dark:bg-white/5 p-1 rounded-xl border border-gray-200/70 dark:border-white/10">
           <button
             type="button"
             onClick={() => onChange({ ...settings, pdfStyle: 'standard' })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               settings.pdfStyle === 'standard'
                 ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5 shrink-0" />
             <span>الجدول العادي (عمودي)</span>
           </button>
           <button
             type="button"
             onClick={() => onChange({ ...settings, pdfStyle: 'standard_booklet' })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               settings.pdfStyle === 'standard_booklet'
                 ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span>الجدول العادي (كتيب - وجهين)</span>
           </button>
           <button
             type="button"
             onClick={() => onChange({ ...settings, pdfStyle: 'castle_towers' })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               settings.pdfStyle === 'castle_towers'
                 ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
                 : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5 shrink-0" />
             <span>ملف الأبراج (أفقي)</span>
           </button>
         </div>
@@ -706,7 +706,7 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
                 });
                 return (
                   <div className="p-3 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/30 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-extrabold text-emerald-900 dark:text-emerald-300">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-300">
                       <span>
                         توزيع السور على القلاع (
                         {config.isSevenCastlesDescending ? 'تنازلياً' : 'تصاعدياً'}
@@ -736,7 +736,7 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
               })()}
             </div>
           ) : (
-            <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
+            <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
               {Array.from({ length: 30 }, (_, i) => i + 1).map((n) => {
                 const isSelected = config.juzNumber === n;
                 return (
@@ -744,7 +744,7 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
                     type="button"
                     key={n}
                     onClick={() => handleJuzSelect(n)}
-                    className={`py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    className={`py-2 sm:py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-[#1A2E1A] dark:bg-[#D4AF37] text-white dark:text-[#1A1A1A] shadow-sm'
                         : 'bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10'
@@ -779,7 +779,15 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
                 604,
                 Math.max(1, parseInt(e.target.value, 10) || 1)
               );
-              onChange({ ...config, startPage: val });
+              let matchedJuz = config.juzNumber;
+              for (let j = 1; j <= 30; j++) {
+                const r = JUZ_PAGES[j];
+                if (r && val >= r.start && val <= r.end) {
+                  matchedJuz = j;
+                  break;
+                }
+              }
+              onChange({ ...config, startPage: val, juzNumber: matchedJuz });
             }}
             className={`w-full bg-gray-50 dark:bg-white/5 dark:text-white border border-gray-200/70 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm font-bold focus:ring-2 focus:ring-[#D4AF37] outline-none transition-all ${
               config.sevenCastlesStartMode === 'juz'
@@ -800,28 +808,28 @@ export const StudentSevenCastlesConfigForm: React.FC<StudentConfigFormProps> = (
             تنازلي للحفظ من نهاية المصحف إلى البداية
           </span>
         </div>
-        <div className="flex bg-white dark:bg-[#1A1A1A] p-1 rounded-xl border border-gray-100 dark:border-white/5">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:flex bg-white dark:bg-[#1A1A1A] p-1 rounded-xl border border-gray-100 dark:border-white/5 gap-1">
           <button
             type="button"
             onClick={() => handleDirectionChange(false)}
-            className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer leading-tight ${
               !config.isSevenCastlesDescending
                 ? 'bg-emerald-600 text-white shadow-md'
                 : 'text-gray-400 hover:text-gray-500'
             }`}
           >
-            تصاعدي (من البداية للنهاية)
+            تصاعدي (من البداية)
           </button>
           <button
             type="button"
             onClick={() => handleDirectionChange(true)}
-            className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer leading-tight ${
               config.isSevenCastlesDescending
                 ? 'bg-emerald-600 text-white shadow-md'
                 : 'text-gray-400 hover:text-gray-500'
             }`}
           >
-            تنازلي (من نهاية المصحف)
+            تنازلي (من النهاية)
           </button>
         </div>
       </div>
