@@ -23,6 +23,8 @@ import { StudentSevenCastlesRouteView, getStudentTasksRouteFromUrl, StudentTasks
 import { normalizeParentPhone } from './utils/parentReportUtils';
 import { getMemorizedPagesData } from './utils/pageUtils';
 import { exportFullBackup } from './utils/fullBackup';
+import { isTeacherFromOutside } from './utils/categoryUtils';
+import { compareStudentsByNumber } from './utils/reportSortUtils';
 
 export const getParentPhoneFromUrl = (): string | null => {
   if (typeof window === 'undefined') return null;
@@ -728,7 +730,9 @@ const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingFirebase, setIsLoadingFirebase] = useState(false);
   const [unevaluatedStudentsModalOpen, setUnevaluatedStudentsModalOpen] = useState(false);
+  const [unevaluatedModalMode, setUnevaluatedModalMode] = useState<'weekly' | 'test'>('weekly');
   const [unevaluatedCheckedWeek, setUnevaluatedCheckedWeek] = useState<number>(1);
+  const [unevaluatedTestStudents, setUnevaluatedTestStudents] = useState<string[]>([]);
   const [unevaluatedQuranStudents, setUnevaluatedQuranStudents] = useState<string[]>([]);
   const [unevaluatedMutoonStudents, setUnevaluatedMutoonStudents] = useState<string[]>([]);
   const [unevaluatedSardStudents, setUnevaluatedSardStudents] = useState<string[]>([]);
@@ -2460,6 +2464,8 @@ const App: React.FC = () => {
       localStorage.removeItem(CURRENT_USER_KEY);
       localStorage.removeItem(SESSION_TIMESTAMP_KEY); // مسح وقت الجلسة
       setUnevaluatedStudentsModalOpen(false); 
+      setUnevaluatedModalMode('weekly');
+      setUnevaluatedTestStudents([]);
       setUnevaluatedQuranStudents([]);
       setUnevaluatedMutoonStudents([]);
       setUnevaluatedSardStudents([]);
@@ -2475,13 +2481,64 @@ const App: React.FC = () => {
     if (currentUser?.role === UserRole.TEACHER) {
       const { activeView, step, selectedWeek } = teacherSessionState;
 
-      // 1. إذا كان المعلم في القائمة الرئيسية (menu) أو شاشة السلوكيات (behaviors) أو اختبار طالب جديد -> تسجيل خروج فوري
-      if (activeView === 'menu' || activeView === 'behaviors' || activeView === 'newStudentTest') {
+      // 1. إذا كان المعلم في القائمة الرئيسية أو السلوكيات أو اختبار طالب جديد أو الحلقة العلمية -> تسجيل خروج فوري
+      if (activeView === 'menu' || activeView === 'behaviors' || activeView === 'newStudentTest' || activeView === 'ilmiyya') {
         handleLogout();
         return;
       }
 
-      // 2. إذا كان في شاشة التقييم الأسبوعي (evaluate):
+      // 2. إذا كان في شاشة تقييم الاختبار (test): فحص طلاب حلقات الاختبار المسندة للمعلم فقط (بدون رقم أسبوع أو متون أو سرد)
+      if (activeView === 'test') {
+        const rawHalaqas = data.halaqas || [];
+        const rawSardHalaqas = data.sardHalaqas || [];
+        const isOutside = isTeacherFromOutside(currentUser.id, currentUser, rawHalaqas, rawSardHalaqas);
+        const availableHalaqas = isOutside ? rawHalaqas.filter(h => h.category === 'outside') : rawHalaqas;
+        const teacherTestHalaqaIds = new Set(
+          availableHalaqas
+            .filter(h => (h.testTeacherId !== undefined ? h.testTeacherId === currentUser.id : h.teacherId === currentUser.id))
+            .map(h => h.id)
+        );
+
+        // إذا لم تكن للمعلم حلقات اختبار مسندة (معلم ضيف/اختبار عام) -> تسجيل خروج فوري
+        if (teacherTestHalaqaIds.size === 0) {
+          handleLogout();
+          return;
+        }
+
+        const testWeek = Number(selectedWeek) > 0 ? Number(selectedWeek) : 1;
+        const trimmedTestName = (testNameState || '').trim();
+        const currentTestName = trimmedTestName || `اختبار أسبوع ${testWeek}`;
+
+        const testedStudentIds = new Set(
+          (data.evaluations || [])
+            .filter(
+              e =>
+                Boolean(e.isTest) &&
+                Number(e.weekNumber) === testWeek &&
+                (e.testName === currentTestName || (!e.testName && !trimmedTestName))
+            )
+            .map(e => e.studentId)
+        );
+
+        const missingTestStudents = (data.students || [])
+          .filter(s => teacherTestHalaqaIds.has(s.halaqaId) && !testedStudentIds.has(s.id))
+          .sort(compareStudentsByNumber)
+          .map(s => s.name);
+
+        if (missingTestStudents.length > 0) {
+          setUnevaluatedModalMode('test');
+          setUnevaluatedTestStudents(missingTestStudents);
+          setUnevaluatedQuranStudents([]);
+          setUnevaluatedMutoonStudents([]);
+          setUnevaluatedSardStudents([]);
+          setUnevaluatedStudentsModalOpen(true);
+        } else {
+          handleLogout();
+        }
+        return;
+      }
+
+      // 3. إذا كان في شاشة التقييم الأسبوعي (evaluate):
       // تفعيل الرسالة فقط عندما يكون قد سجل رقم الأسبوع وانتقل للصفحة التالية بعد صفحة رقم الأسبوع
       // أما إذا لم يسجل رقم الأسبوع، أو كان في صفحة تسجيل رقم الأسبوع (selectWeek) أو الصفحة السابقة لها (selectHalaqa) فلا داعي لإظهار الرسالة التنبيهية
       if (activeView === 'evaluate') {
@@ -2491,7 +2548,7 @@ const App: React.FC = () => {
         }
       }
 
-      // 3. تحديد الأسبوع المستهدف للتحقق
+      // 4. تحديد الأسبوع المستهدف للتحقق
       const targetWeek = Number(selectedWeek) > 0 ? Number(selectedWeek) : Number(lastUsedWeek);
       if (!targetWeek || targetWeek <= 0) {
         handleLogout();
@@ -2500,7 +2557,7 @@ const App: React.FC = () => {
 
       setUnevaluatedCheckedWeek(targetWeek);
 
-      // 1. فحص طلاب حلقات المعلم في القرآن الكريم
+      // 1. فحص طلاب حلقات المعلم في القرآن الكريم (استبعاد تقييمات الاختبار)
       const teacherHalaqaIds = (data.halaqas || []).filter(h => h.teacherId === currentUser.id).map(h => h.id);
       const teacherStudents = (data.students || []).filter(s => teacherHalaqaIds.includes(s.halaqaId));
       
@@ -2512,13 +2569,13 @@ const App: React.FC = () => {
 
       const quranEvaluatedIds = new Set(
         (data.evaluations || [])
-          .filter(e => Number(e.weekNumber) === targetWeek && e.subject !== 'mutoon')
+          .filter(e => !e.isTest && Number(e.weekNumber) === targetWeek && e.subject !== 'mutoon')
           .map(e => e.studentId)
       );
 
       const quranAbsentIds = new Set(
         (data.evaluations || [])
-          .filter(e => Number(e.weekNumber) === targetWeek && e.subject !== 'mutoon' && e.attendance === AttendanceStatus.ABSENT)
+          .filter(e => !e.isTest && Number(e.weekNumber) === targetWeek && e.subject !== 'mutoon' && e.attendance === AttendanceStatus.ABSENT)
           .map(e => e.studentId)
       );
 
@@ -2530,7 +2587,7 @@ const App: React.FC = () => {
       const hasActiveMatns = (data.matns || []).some(m => m.isActive !== false);
       const mutoonEvaluatedIds = new Set(
         (data.evaluations || [])
-          .filter(e => Number(e.weekNumber) === targetWeek && e.subject === 'mutoon')
+          .filter(e => !e.isTest && Number(e.weekNumber) === targetWeek && e.subject === 'mutoon')
           .map(e => e.studentId)
       );
       const missingMutoonStudents = hasActiveMatns
@@ -2557,6 +2614,8 @@ const App: React.FC = () => {
         .map(s => s.name);
       
       if (missingQuranStudents.length > 0 || missingMutoonStudents.length > 0 || missingSardStudents.length > 0) { 
+        setUnevaluatedModalMode('weekly');
+        setUnevaluatedTestStudents([]);
         setUnevaluatedQuranStudents(missingQuranStudents); 
         setUnevaluatedMutoonStudents(missingMutoonStudents);
         setUnevaluatedSardStudents(missingSardStudents);
@@ -2920,6 +2979,9 @@ const App: React.FC = () => {
           )}
           {unevaluatedStudentsModalOpen && (
             <UnevaluatedStudentsWarningModal 
+              mode={unevaluatedModalMode}
+              testName={testNameState?.trim() || undefined}
+              testStudentNames={unevaluatedTestStudents}
               quranStudentNames={unevaluatedQuranStudents} 
               mutoonStudentNames={unevaluatedMutoonStudents} 
               sardStudentNames={unevaluatedSardStudents}

@@ -225,17 +225,20 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
 
   // Orientation, UI Overlay Visibility, and Page Fit Mode State
   const [isLandscape, setIsLandscape] = useState(false);
+  const [isMobileLandscape, setIsMobileLandscape] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [fitMode, setFitMode] = useState<'width' | 'height'>('width');
   const lastTouchTapRef = useRef<number>(0);
 
-  // Detect orientation changes and set initial state
+  // Detect orientation changes and distinguish compact mobile landscape from desktop monitors
   useEffect(() => {
     const checkOrientation = () => {
       if (typeof window === 'undefined') return;
       const landscape = window.innerWidth > window.innerHeight;
+      const mobileLandscape = landscape && window.innerHeight < 560;
       setIsLandscape(landscape);
-      if (landscape) {
+      setIsMobileLandscape(mobileLandscape);
+      if (mobileLandscape) {
         setFitMode('width');
       }
     };
@@ -250,15 +253,15 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
     };
   }, []);
 
-  // When switching to landscape, default to hiding overlays for maximum page focus
+  // Only auto-collapse bottom controls on short mobile landscape viewports; keep visible on portrait & desktop
   useEffect(() => {
-    if (isLandscape) {
+    if (isMobileLandscape) {
       setShowControls(false);
       setFitMode('width');
     } else {
       setShowControls(true);
     }
-  }, [isLandscape]);
+  }, [isMobileLandscape]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const readerAreaRef = useRef<HTMLDivElement>(null);
@@ -667,173 +670,209 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
   if (!isOpen) return null;
 
   const modalContent = (
-    <div className="fixed inset-0 z-[50000] flex items-center justify-center bg-black/95 sm:bg-black/90 p-0 sm:p-2 overflow-hidden animate-fade-in select-none w-full h-full top-0 left-0 right-0 bottom-0" dir="rtl">
+    <div
+      className={`fixed inset-0 z-[50000] flex items-center justify-center bg-black/95 sm:bg-black/90 overflow-hidden animate-fade-in select-none w-full h-[100dvh] max-h-[100dvh] ${
+        isFullscreen || isMobileLandscape ? 'p-0' : 'p-0 md:p-2'
+      }`}
+      dir="rtl"
+    >
       <div 
         ref={containerRef}
-        className={`bg-[#fbf9f4] dark:bg-gray-950 w-full h-full max-w-5xl rounded-none sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden border-0 sm:border border-amber-900/20 dark:border-gray-800 transition-all relative ${
-          isFullscreen || isLandscape ? 'rounded-none max-w-none h-full' : 'h-full sm:max-h-[98vh]'
+        className={`bg-[#fbf9f4] dark:bg-gray-950 w-full h-full shadow-2xl flex flex-col overflow-hidden transition-all relative ${
+          isFullscreen || isMobileLandscape
+            ? 'rounded-none max-w-none h-full border-0'
+            : 'rounded-none md:rounded-2xl max-w-5xl h-full md:max-h-[96dvh] border-0 md:border border-amber-900/20 dark:border-gray-800'
         }`}
       >
-        {/* Header Bar - Either simplified Test Passage Toolbar OR Standard Header Bar */}
+        {/* Header Bar - Either Test Passage Toolbar OR Standard Header Bar */}
         {isTestMode && activePassage ? (
-          /* شريط المقطع المخصص للاختبار: رأس متصل ودائم بدون انقطاع */
-          <div className="z-30 flex-shrink-0 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 dark:from-amber-700 dark:via-amber-600 dark:to-amber-700 text-amber-950 dark:text-amber-50 shadow-md border-b-2 border-amber-600/80 dark:border-amber-500 select-none">
-            <div className="px-2.5 sm:px-4 pt-2.5 sm:pt-3 pb-2 flex items-center justify-between gap-2">
-              {/* 1. بيان نطاق المقطع ورقم الصفحة بشكل متصل وانسيابي بدون انقطاع */}
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5">
-                <span className="bg-amber-950 text-amber-100 text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg font-black flex items-center gap-1 shadow-xs shrink-0 whitespace-nowrap">
-                  <span>🎯</span>
-                  <span>المقطع {toArabicDigits(activePassage.passageNumber)} من {toArabicDigits(allPassages?.length || testPassagesCount || 3)}</span>
-                </span>
-                <span className="text-[10px] sm:text-xs font-black text-amber-950 dark:text-amber-50 whitespace-normal break-words leading-tight max-w-[160px] sm:max-w-none">
-                  {activePassage.description}
-                </span>
-                <span className="bg-amber-950/20 text-amber-950 dark:text-amber-100 text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border border-amber-700/30">
-                  ص {currentPage}
-                </span>
-                {isPerPassageTestMode && passageMaxScore !== undefined && (
-                  <span className={`text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border ${
-                    (activePassageScore ?? passageMaxScore) <= 0
-                      ? 'bg-rose-700 text-white border-rose-800'
-                      : 'bg-emerald-800 text-emerald-50 border-emerald-900'
-                  }`}>
-                    {formatScoreDisplay(activePassageScore ?? passageMaxScore)} / {formatScoreDisplay(passageMaxScore)}
+          /* شريط المقطع المخصص للاختبار: متجاوب بالكامل لجميع الشاشات (هاتف عمودي، هاتف أفقي، جهاز لوحي، حاسوب) */
+          <div className="z-30 flex-shrink-0 w-full bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 dark:from-amber-700 dark:via-amber-600 dark:to-amber-700 text-amber-950 dark:text-amber-50 shadow-md border-b-2 border-amber-600/80 dark:border-amber-500 select-none">
+            <div className={`px-2 sm:px-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between w-full ${
+              isMobileLandscape ? 'py-1 gap-1' : 'py-1.5 sm:py-2 gap-1.5 sm:gap-2'
+            }`}>
+              {/* الصف الأول (في الهاتف والأجهزة اللوحية) / القسم الأيمن (في الحاسوب): بيانات المقطع + زر الرجوع */}
+              <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full lg:w-auto lg:flex-1 min-w-0">
+                <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 flex-wrap sm:flex-nowrap">
+                  <span className="bg-amber-950 text-amber-100 text-[10px] sm:text-xs px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-lg font-black inline-flex items-center gap-1 shadow-xs shrink-0 whitespace-nowrap">
+                    <span>🎯</span>
+                    <span>المقطع {toArabicDigits(activePassage.passageNumber)} من {toArabicDigits(allPassages?.length || testPassagesCount || 3)}</span>
                   </span>
-                )}
-              </div>
-
-              {/* 2. الأزرار المختصرة المحددة: إكمال المقطع، غير حافظ، الانتقال للمقطع الآخر، الرجوع */}
-              <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
-                {/* زر إنجاز المقطع (مربع بني مطابق لصفحة الاختبار) */}
-                {onTogglePassage && (
-                  <button
-                    type="button"
-                    onClick={() => onTogglePassage(activePassage.passageNumber)}
-                    className={`w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg shrink-0 flex items-center justify-center transition-all border-2 cursor-pointer select-none active:scale-90 ${
-                      completedPassages.includes(activePassage.passageNumber)
-                        ? 'bg-[#78350f] border-[#78350f] text-white shadow-xs'
-                        : 'bg-white border-[#78350f] hover:bg-amber-50'
-                    }`}
-                    title={completedPassages.includes(activePassage.passageNumber) ? 'تم التسميع - انقر للإلغاء' : 'تحديد المقطع كمُنجز والانتقال للتالي'}
-                  >
-                    {completedPassages.includes(activePassage.passageNumber) && (
-                      <Check className="w-4 h-4 text-white stroke-[3.5]" />
-                    )}
-                  </button>
-                )}
-
-                {/* زر غير حافظ (بدلاً من إعادة/تغيير المقطع) */}
-                {isPerPassageTestMode && onTogglePassageNotMemorized ? (
-                  <button
-                    type="button"
-                    onClick={() => onTogglePassageNotMemorized(activePassage.passageNumber)}
-                    className={`min-h-[28px] h-7 px-2 py-0.5 rounded-lg text-[11px] font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border shrink-0 cursor-pointer select-none ${
-                      activePassageNotMemorized
-                        ? 'bg-rose-800 hover:bg-rose-900 text-white border-rose-950 ring-2 ring-rose-300'
-                        : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
-                    }`}
-                    title={
-                      activePassageNotMemorized
-                        ? 'تم تحديد المقطع كـ غير حافظ - انقر للإلغاء'
-                        : `تحديد المقطع كـ غير حافظ وخصم ${formatScoreDisplay(passageMaxScore ?? 0)} درجات`
-                    }
-                  >
-                    <Ban className="w-3 h-3 text-white shrink-0" />
-                    <span>{activePassageNotMemorized ? 'غير حافظ ✓' : 'غير حافظ'}</span>
-                    <span className="text-[10px] bg-rose-950/60 text-rose-100 px-1 py-0.5 rounded font-black leading-none">
-                      (-{formatScoreDisplay(passageMaxScore ?? 0)})
+                  <span className="bg-amber-950/20 text-amber-950 dark:text-amber-100 text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border border-amber-700/30">
+                    ص {currentPage}
+                  </span>
+                  {isPerPassageTestMode && passageMaxScore !== undefined && (
+                    <span className={`text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 rounded-md font-black shrink-0 whitespace-nowrap border ${
+                      (activePassageScore ?? passageMaxScore) <= 0
+                        ? 'bg-rose-700 text-white border-rose-800'
+                        : 'bg-emerald-800 text-emerald-50 border-emerald-900'
+                    }`}>
+                      {formatScoreDisplay(activePassageScore ?? passageMaxScore)} / {formatScoreDisplay(passageMaxScore)}
                     </span>
-                  </button>
-                ) : onReplaceActivePassageWithDeduction ? (
-                  <button
-                    type="button"
-                    onClick={() => onReplaceActivePassageWithDeduction(activePassage.passageNumber)}
-                    className="min-h-[28px] h-7 px-2 py-0.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border border-purple-500 shrink-0 cursor-pointer select-none"
-                    title={`تغيير المقطع المقترح وخصم ${toArabicDigits(testDeductions?.passageChange ?? 2)} درجات`}
+                  )}
+                  <span
+                    className="hidden sm:block text-xs font-black text-amber-950 dark:text-amber-50 truncate min-w-0 flex-1"
+                    title={activePassage.description}
                   >
-                    <RotateCw className="w-3.5 h-3.5 text-white shrink-0" />
-                    <span className="text-[10px] bg-purple-900/90 text-purple-100 px-1 py-0.5 rounded-md font-black leading-none">
-                      (-{toArabicDigits(testDeductions?.passageChange ?? 2)})
-                    </span>
-                  </button>
-                ) : null}
+                    {activePassage.description}
+                  </span>
+                </div>
 
-                {/* أزرار الانتقال للمقطع الآخر (مقفلة حتى إكمال المقطع السابق ✅) */}
-                {allPassages && allPassages.length > 1 && onSelectPassage && (() => {
-                  const nextNum = activePassage.passageNumber + 1;
-                  const canGoNext =
-                    activePassage.passageNumber < allPassages.length &&
-                    checkPassageUnlocked(nextNum);
-                  return (
-                    <div className="flex items-center gap-1 bg-amber-950/20 p-0.5 rounded-xl border border-amber-600/40 shrink-0">
-                      <button
-                        type="button"
-                        disabled={activePassage.passageNumber <= 1}
-                        onClick={() => {
-                          const prev = allPassages.find(p => p.passageNumber === activePassage.passageNumber - 1);
-                          if (prev) onSelectPassage(prev);
-                        }}
-                        className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer"
-                        title="الانتقال للمقطع السابق"
-                      >
-                        ▶ السابق
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canGoNext}
-                        onClick={() => {
-                          if (!canGoNext) return;
-                          const next = allPassages.find(p => p.passageNumber === nextNum);
-                          if (next) onSelectPassage(next);
-                        }}
-                        className="min-h-[30px] px-2 py-1 rounded-lg bg-amber-950 text-amber-100 text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer flex items-center gap-1"
-                        title={
-                          canGoNext
-                            ? 'الانتقال للمقطع التالي'
-                            : activePassage.passageNumber >= allPassages.length
-                              ? 'هذا هو المقطع الأخير'
-                              : 'يجب تعيين ✅ للمقطع الحالي قبل الانتقال للتالي'
-                        }
-                      >
-                        {!canGoNext && activePassage.passageNumber < allPassages.length && (
-                          <Lock className="w-3 h-3 shrink-0" />
-                        )}
-                        <span>التالي ◀</span>
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {/* زر الرجوع */}
+                {/* زر الرجوع — ظاهر دائماً وكاملاً في الزاوية اليسرى على شاشات الهاتف والأجهزة اللوحية */}
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-2.5 sm:px-3 py-1 min-h-[30px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 cursor-pointer"
+                  className="lg:hidden px-2.5 py-1 min-h-[30px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 whitespace-nowrap cursor-pointer"
                   title="رجوع"
                 >
                   <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                   <span>رجوع</span>
                 </button>
               </div>
+
+              {/* وصف المقطع في الهاتف العمودي بسطر مستقل واضح بدون تكدّس */}
+              <div className="sm:hidden text-[11px] font-black text-amber-950 dark:text-amber-50 leading-snug break-words px-0.5">
+                {activePassage.description}
+              </div>
+
+              {/* الصف الثاني (في الهاتف والأجهزة اللوحية) / القسم الأيسر (في الحاسوب): أزرار الإنجاز، غير حافظ، التنقل بين المقاطع، والرجوع */}
+              <div className="flex items-center justify-between lg:justify-end gap-1.5 sm:gap-2 flex-wrap w-full lg:w-auto shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {/* زر إنجاز المقطع */}
+                  {onTogglePassage && (
+                    <button
+                      type="button"
+                      onClick={() => onTogglePassage(activePassage.passageNumber)}
+                      className={`h-7 min-h-[28px] px-2 rounded-lg shrink-0 flex items-center justify-center gap-1 transition-all border-2 cursor-pointer select-none active:scale-90 text-[11px] font-black whitespace-nowrap ${
+                        completedPassages.includes(activePassage.passageNumber)
+                          ? 'bg-[#78350f] border-[#78350f] text-white shadow-xs'
+                          : 'bg-white border-[#78350f] text-[#78350f] hover:bg-amber-50'
+                      }`}
+                      title={completedPassages.includes(activePassage.passageNumber) ? 'تم التسميع - انقر للإلغاء' : 'تحديد المقطع كمُنجز والانتقال للتالي'}
+                    >
+                      {completedPassages.includes(activePassage.passageNumber) ? (
+                        <Check className="w-3.5 h-3.5 text-white stroke-[3.5] shrink-0" />
+                      ) : (
+                        <span className="w-3 h-3 rounded-xs border-2 border-[#78350f] inline-block shrink-0" />
+                      )}
+                      <span>{completedPassages.includes(activePassage.passageNumber) ? 'تم' : 'اعتماد'}</span>
+                    </button>
+                  )}
+
+                  {/* زر غير حافظ (بدلاً من إعادة/تغيير المقطع) */}
+                  {isPerPassageTestMode && onTogglePassageNotMemorized ? (
+                    <button
+                      type="button"
+                      onClick={() => onTogglePassageNotMemorized(activePassage.passageNumber)}
+                      className={`min-h-[28px] h-7 px-2 py-0.5 rounded-lg text-[10.5px] sm:text-[11px] font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border shrink-0 whitespace-nowrap cursor-pointer select-none ${
+                        activePassageNotMemorized
+                          ? 'bg-rose-800 hover:bg-rose-900 text-white border-rose-950 ring-2 ring-rose-300'
+                          : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
+                      }`}
+                      title={
+                        activePassageNotMemorized
+                          ? 'تم تحديد المقطع كـ غير حافظ - انقر للإلغاء'
+                          : `تحديد المقطع كـ غير حافظ وخصم ${formatScoreDisplay(passageMaxScore ?? 0)} درجات`
+                      }
+                    >
+                      <Ban className="w-3 h-3 text-white shrink-0" />
+                      <span>{activePassageNotMemorized ? 'غير حافظ ✓' : 'غير حافظ'}</span>
+                      <span className="text-[9.5px] sm:text-[10px] bg-rose-950/60 text-rose-100 px-1 py-0.5 rounded font-black leading-none">
+                        (-{formatScoreDisplay(passageMaxScore ?? 0)})
+                      </span>
+                    </button>
+                  ) : onReplaceActivePassageWithDeduction ? (
+                    <button
+                      type="button"
+                      onClick={() => onReplaceActivePassageWithDeduction(activePassage.passageNumber)}
+                      className="min-h-[28px] h-7 px-2 py-0.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-black shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1 border border-purple-500 shrink-0 whitespace-nowrap cursor-pointer select-none"
+                      title={`تغيير المقطع المقترح وخصم ${toArabicDigits(testDeductions?.passageChange ?? 2)} درجات`}
+                    >
+                      <RotateCw className="w-3.5 h-3.5 text-white shrink-0" />
+                      <span className="text-[10px] bg-purple-900/90 text-purple-100 px-1 py-0.5 rounded-md font-black leading-none">
+                        (-{toArabicDigits(testDeductions?.passageChange ?? 2)})
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {/* أزرار الانتقال للمقطع الآخر (مقفلة حتى إكمال المقطع السابق ✅) */}
+                  {allPassages && allPassages.length > 1 && onSelectPassage && (() => {
+                    const nextNum = activePassage.passageNumber + 1;
+                    const canGoNext =
+                      activePassage.passageNumber < allPassages.length &&
+                      checkPassageUnlocked(nextNum);
+                    return (
+                      <div className="flex items-center gap-1 bg-amber-950/20 p-0.5 rounded-xl border border-amber-600/40 shrink-0">
+                        <button
+                          type="button"
+                          disabled={activePassage.passageNumber <= 1}
+                          onClick={() => {
+                            const prev = allPassages.find(p => p.passageNumber === activePassage.passageNumber - 1);
+                            if (prev) onSelectPassage(prev);
+                          }}
+                          className="min-h-[28px] px-2 py-0.5 rounded-lg bg-amber-950 text-amber-100 text-[11px] sm:text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer whitespace-nowrap"
+                          title="الانتقال للمقطع السابق"
+                        >
+                          ▶ السابق
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canGoNext}
+                          onClick={() => {
+                            if (!canGoNext) return;
+                            const next = allPassages.find(p => p.passageNumber === nextNum);
+                            if (next) onSelectPassage(next);
+                          }}
+                          className="min-h-[28px] px-2 py-0.5 rounded-lg bg-amber-950 text-amber-100 text-[11px] sm:text-xs font-black disabled:opacity-30 disabled:pointer-events-none hover:bg-black transition active:scale-95 cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                          title={
+                            canGoNext
+                              ? 'الانتقال للمقطع التالي'
+                              : activePassage.passageNumber >= allPassages.length
+                                ? 'هذا هو المقطع الأخير'
+                                : 'يجب تعيين ✅ للمقطع الحالي قبل الانتقال للتالي'
+                          }
+                        >
+                          {!canGoNext && activePassage.passageNumber < allPassages.length && (
+                            <Lock className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>التالي ◀</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+
+                  {/* زر الرجوع لشاشات الحاسوب */}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="hidden lg:flex px-3 py-1 min-h-[30px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-xs transition active:scale-95 items-center justify-center gap-1 border border-blue-500 shrink-0 whitespace-nowrap cursor-pointer"
+                    title="رجوع"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    <span>رجوع</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         ) : (
-          /* الرأس القياسي: شارات الصفحة والسورة والإغلاق */
-          <div className="z-30 flex-shrink-0 bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white shadow-md border-b border-emerald-800/60 select-none min-h-[44px]">
-            <div className="px-2 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          /* الرأس القياسي: متجاوب بالكامل لجميع الشاشات مع بقاء زر الرجوع ظاهراً بالكامل دائماً */
+          <div className="z-30 flex-shrink-0 w-full bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white shadow-md border-b border-emerald-800/60 select-none min-h-[44px]">
+            <div className="px-2 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2 w-full">
+              <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 flex-wrap">
                 {targetPages.length > 0 ? (
-                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
-                    <span className="bg-emerald-800/90 text-white px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-bold border border-emerald-700/60 shadow-xs shrink-0">
+                  <>
+                    <span className="bg-emerald-800/90 text-white px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-bold border border-emerald-700/60 shadow-xs shrink-0 whitespace-nowrap">
                       جزء {currentJuz}
                     </span>
                     {currentSurahs.length > 0 && (
-                      <span className="bg-emerald-950/80 text-emerald-200 px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-bold border border-emerald-800/80 text-center sm:text-right inline-flex flex-col items-center sm:items-start justify-center leading-tight whitespace-normal break-words max-w-[170px] sm:max-w-xs shadow-xs shrink-0">
+                      <span className="bg-emerald-950/80 text-emerald-200 px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-bold border border-emerald-800/80 text-right inline-flex flex-col items-start justify-center leading-tight whitespace-normal break-words max-w-full sm:max-w-xs shadow-xs">
                         {(() => {
                           if (currentSurahs.length <= 3) {
                             return <span className="whitespace-normal break-words leading-tight">{currentSurahs.join('، ')}</span>;
                           }
-                          // التقسيم إلى أسطر كل سطر 3 أو 4 سور مع قبول التفاف النص
                           const chunkSize = currentSurahs.length <= 4 ? 3 : (currentSurahs.length <= 6 ? 3 : 4);
                           const lines: string[] = [];
                           for (let i = 0; i < currentSurahs.length; i += chunkSize) {
@@ -847,33 +886,33 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         })()}
                       </span>
                     )}
-                    <span className="bg-amber-400 text-amber-950 px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black border border-amber-300 shadow-xs shrink-0">
+                    <span className="bg-amber-400 text-amber-950 px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black border border-amber-300 shadow-xs shrink-0 whitespace-nowrap">
                       ص {currentPage}
                     </span>
                     {isSardMode ? (
-                      <span className="px-1.5 sm:px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] sm:text-[11px] font-black shadow-xs shrink-0">
+                      <span className="px-1.5 sm:px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] sm:text-[11px] font-black shadow-xs shrink-0 whitespace-nowrap">
                         سرد
                       </span>
                     ) : !taskBannerTitle ? (
                       <>
                         {isNew && (
-                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-green-500 text-white text-[10px] sm:text-[11px] font-black shadow-xs shrink-0">
+                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-green-500 text-white text-[10px] sm:text-[11px] font-black shadow-xs shrink-0 whitespace-nowrap">
                             جديد
                           </span>
                         )}
                         {!isNew && isPrevPartial && (
-                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-50 text-[#8B4513] border border-dashed border-[#8B4513] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-500 text-[10px] sm:text-[11px] font-black shadow-xs shrink-0" title="صفحة غير مكتملة من الأسبوع السابق (منقطة الإطار)">
+                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-50 text-[#8B4513] border border-dashed border-[#8B4513] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-500 text-[10px] sm:text-[11px] font-black shadow-xs shrink-0 whitespace-nowrap" title="صفحة غير مكتملة من الأسبوع السابق (منقطة الإطار)">
                             سابق (منقط)
                           </span>
                         )}
                         {!isNew && !isPrevPartial && isPrevWeek && (
-                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-[#8B4513] text-amber-100 text-[10px] sm:text-[11px] font-black shadow-xs shrink-0" title="صفحة مكتملة من الأسبوع السابق (بنية)">
+                          <span className="px-1.5 sm:px-2 py-0.5 rounded bg-[#8B4513] text-amber-100 text-[10px] sm:text-[11px] font-black shadow-xs shrink-0 whitespace-nowrap" title="صفحة مكتملة من الأسبوع السابق (بنية)">
                             سابق
                           </span>
                         )}
                       </>
                     ) : null}
-                  </div>
+                  </>
                 ) : (
                   <span className="text-xs font-bold text-amber-200">
                     صفحة المصحف
@@ -881,8 +920,8 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                 )}
               </div>
 
-              {/* Header Action Tools: Quick Zoom & Close Button */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 mr-1">
+              {/* Header Action Tools: Quick Zoom & Back Button */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {/* Quick Zoom Buttons */}
                 <div className="hidden sm:flex items-center bg-emerald-950/80 rounded-lg p-0.5 border border-emerald-700/50">
                   <button 
@@ -915,7 +954,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                 <button 
                   type="button" 
                   onClick={onClose} 
-                  className="px-2.5 sm:px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 cursor-pointer"
+                  className="px-2.5 sm:px-3 py-1 min-h-[30px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-black shadow-xs transition active:scale-95 flex items-center justify-center gap-1 border border-blue-500 shrink-0 whitespace-nowrap cursor-pointer"
                   title="رجوع"
                 >
                   <ChevronRight className="w-3.5 h-3.5 shrink-0" />
@@ -1042,7 +1081,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
           showControls ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
         }`}>
           <div className={showControls ? 'overflow-visible' : 'overflow-hidden'}>
-            <div className="bg-white/98 dark:bg-gray-950/98 text-gray-900 dark:text-white border-t border-gray-200 dark:border-amber-500/40 px-2 sm:px-4 pt-2 pb-5 sm:pb-3 flex flex-col gap-1.5 sm:gap-2 shadow-2xl backdrop-blur-md relative z-40 w-full max-w-full box-border">
+            <div className="bg-white/98 dark:bg-gray-950/98 text-gray-900 dark:text-white border-t border-gray-200 dark:border-amber-500/40 px-2 sm:px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3 flex flex-col gap-1.5 sm:gap-2 shadow-2xl backdrop-blur-md relative z-40 w-full max-w-full box-border">
               {/* Live Audio Recitation Bar inside Mushaf */}
               {audioOverlay && (
                 <div
@@ -1435,9 +1474,9 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
 
           {/* Middle Row: Student Selector & Page Selector placed prominently below error buttons */}
           {sardGroupMode && sardGroupStudents.length > 0 ? (
-            <div className="flex items-center justify-between gap-1 sm:gap-2 w-full max-w-4xl mx-auto py-0.5 min-w-0">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full max-w-4xl mx-auto py-0.5 min-w-0">
               {/* زر اختيار الطالب والتنقل في السرد الجماعي */}
-              <div className="flex items-center gap-1 min-w-0 flex-1 max-w-[calc(100%-70px)] sm:max-w-md">
+              <div className="flex items-center gap-1 min-w-0 flex-1 sm:max-w-md">
                 {sardGroupStudents.length > 1 && (
                   <button
                     type="button"
@@ -1471,7 +1510,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                     {sardGroupStudents.find(s => s.id === selectedGroupStudentId)?.name || 'اختر الطالب'}
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0 bg-emerald-800/80 px-1 py-0.5 rounded text-[9px] mr-0.5">
-                    <span className="hidden xs:inline">تبديل</span>
+                    <span className="hidden sm:inline">تبديل</span>
                     <svg className="w-2.5 h-2.5 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
                     </svg>
@@ -1507,7 +1546,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                       setPageSearchTerm('');
                       setIsPageSearchFocused(false);
                     }}
-                    className="flex items-center gap-0.5 sm:gap-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 dark:bg-gray-900 dark:hover:bg-gray-800 dark:text-amber-200 dark:border-amber-500/50 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10.5px] sm:text-xs font-black shadow-2xs transition-all cursor-pointer active:scale-95 min-h-[28px] sm:min-h-[32px] shrink-0"
+                    className="flex items-center gap-0.5 sm:gap-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 dark:bg-gray-900 dark:hover:bg-gray-800 dark:text-amber-200 dark:border-amber-500/50 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10.5px] sm:text-xs font-black shadow-2xs transition-all cursor-pointer active:scale-95 min-h-[28px] sm:min-h-[32px] shrink-0 whitespace-nowrap"
                     title="اضغط لاختيار صفحة أخرى من القائمة"
                   >
                     <span className="text-[10px] text-amber-800 dark:text-amber-400 font-bold">ص</span>
@@ -1520,9 +1559,9 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-1 sm:gap-2 w-full max-w-4xl mx-auto py-0.5 min-w-0">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full max-w-4xl mx-auto py-0.5 min-w-0">
               {studentName && (
-                <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700/50 px-2 sm:px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold shadow-2xs min-w-0 flex-1 max-w-[calc(100%-70px)] sm:max-w-md min-h-[28px] sm:min-h-[32px]">
+                <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700/50 px-2 sm:px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold shadow-2xs min-w-0 flex-1 sm:max-w-md min-h-[28px] sm:min-h-[32px]">
                   <span className="text-xs sm:text-sm shrink-0">👤</span>
                   <span className="font-bold leading-tight truncate text-[11px] sm:text-sm">{studentName}</span>
                 </div>
@@ -1893,7 +1932,7 @@ export const MushafReaderModal: React.FC<MushafReaderModalProps> = ({
                         <span>{completedPassages.includes(currentPassageNum) ? 'تم' : 'اعتماد'}</span>
                       </button>
                     )}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 flex-wrap">
                       {Array.from({ length: testPassagesCount }, (_, i) => {
                         const pNum = i + 1;
                         const isDone = completedPassages.includes(pNum);
