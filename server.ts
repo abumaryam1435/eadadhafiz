@@ -187,7 +187,11 @@ async function startServer() {
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -199,16 +203,25 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`\n  VITE v6.2.0  ready in 150 ms\n`);
     console.log(`  ➜  Local:   http://localhost:${PORT}/`);
     console.log(`  ➜  Network: http://0.0.0.0:${PORT}/\n`);
-    if (vite && typeof vite.printUrls === 'function') {
-      try {
-        vite.printUrls();
-      } catch (_) {}
-    }
   });
+
+  const shutdown = async () => {
+    try {
+      if (vite) await vite.close();
+      if (browserInstance) await browserInstance.close();
+    } catch (_) {}
+    server.close(() => process.exit(0));
+  };
+
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
