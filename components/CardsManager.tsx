@@ -5,7 +5,8 @@ import { UserRole } from '../types';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import { HexColorPicker } from 'react-colorful';
-import { parseSafeNumber, safeNumberVal } from '../utils/juzUtils';
+import { parseSafeNumber, safeNumberVal, formatJuzsFromNumbers } from '../utils/juzUtils';
+import { getMemorizedPagesData, getCompletedJuzs } from '../utils/pageUtils';
 import { shareCardsListHtml, shareInteractiveCardsHtml, InteractiveCardItem } from '../utils/exportHtml';
 import { RotateCcw, CreditCard, Users, Sparkles, Palette, Check, Printer, Download, Plus, Trash2, Layers, Hash, Eye, EyeOff, Globe } from 'lucide-react';
 import { compareStudentsByNumber } from '../utils/reportSortUtils';
@@ -109,7 +110,21 @@ export interface UnifiedHalaqaCardItem {
     numberStr: string;
     teacherName?: string;
     color: string;
-    students?: { id: number; name: string; isAmeer?: boolean; isDeputyAmeer?: boolean; isAlAmeen?: boolean }[];
+    students?: {
+        id: number;
+        name: string;
+        isAmeer?: boolean;
+        isDeputyAmeer?: boolean;
+        isAlAmeen?: boolean;
+        oldPagesText?: string;
+        oldJuzsText?: string;
+        oldJuzsCount?: number;
+        oldPagesCount?: number;
+        newPagesText?: string;
+        newJuzsText?: string;
+        newJuzsCount?: number;
+        newPagesCount?: number;
+    }[];
 }
 
 export interface CardTargetItem {
@@ -363,6 +378,7 @@ export const CardsManager: React.FC = () => {
         });
     }, [context?.users, context?.halaqas]);
 
+    const evaluations = context?.evaluations || [];
     const showToast = context?.showToast || (() => {});
     const cardConfig = context?.cardConfig;
     const setCardConfig = context?.setCardConfig;
@@ -388,7 +404,7 @@ export const CardsManager: React.FC = () => {
         } catch (e) {}
     };
 
-    // خيار تمييز اسم أمير الحلقة في بطاقات قائمة أسماء الطلاب (الافتراضي هو مفعّل)
+    // خيار تمييز اسم أمير الحلقة ونائبه في بطاقات قائمة أسماء الطلاب (عند الطباعة بدون عمودي الحفظ)
     const [highlightAmeer, setHighlightAmeer] = useState<boolean>(() => {
         const saved = localStorage.getItem('halaqa_card_highlight_ameer');
         return saved !== null ? saved === 'true' : true;
@@ -399,7 +415,40 @@ export const CardsManager: React.FC = () => {
         try {
             localStorage.setItem('halaqa_card_highlight_ameer', String(val));
         } catch (e) {}
-        showToast(val ? '👑 تم تفعيل تمييز اسم أمير الحلقة' : '⚪ تم إزالة تمييز اسم أمير الحلقة');
+        showToast(val ? '👑 تم تفعيل تمييز اسم أمير الحلقة ونائبه' : '⚪ تم إزالة تمييز اسم أمير الحلقة ونائبه');
+    };
+
+    // خيار إضافة عمودي الحفظ القديم والحفظ الجديد بجانب أسماء الطلاب (فارغين أو معبأين بالبيانات)
+    const [showMemColumns, setShowMemColumns] = useState<boolean>(() => {
+        return localStorage.getItem('halaqa_card_show_mem_columns') === 'true';
+    });
+
+    const [memColumnsMode, setMemColumnsMode] = useState<'empty' | 'filled'>(() => {
+        return (localStorage.getItem('halaqa_card_mem_columns_mode') as 'empty' | 'filled') || 'empty';
+    });
+
+    const handleToggleShowMemColumns = (val: boolean) => {
+        setShowMemColumns(val);
+        try {
+            localStorage.setItem('halaqa_card_show_mem_columns', String(val));
+        } catch (e) {}
+        showToast(
+            val
+                ? '📊 تم تفعيل عمودي الحفظ القديم والحفظ الجديد بجانب أسماء الطلاب'
+                : '📋 تم العودة لقائمة أسماء الطلاب بدون عمودي الحفظ'
+        );
+    };
+
+    const handleMemColumnsModeChange = (mode: 'empty' | 'filled') => {
+        setMemColumnsMode(mode);
+        try {
+            localStorage.setItem('halaqa_card_mem_columns_mode', mode);
+        } catch (e) {}
+        showToast(
+            mode === 'empty'
+                ? '✍️ تم ضبط العمودين كحقول فارغة للتسجيل اليدوي'
+                : '📖 تم ضبط العمودين لعرض بيانات الحفظ القديم والجديد (الصفحات والأجزاء المكتملة)'
+        );
     };
 
     const [genericCardsCount, setGenericCardsCount] = useState<number>(() => {
@@ -542,18 +591,35 @@ export const CardsManager: React.FC = () => {
             return String(fallbackId);
         };
 
+        const mapStudentWithMem = (s: typeof students[number], ameerId?: number, deputyId?: number) => {
+            const memData = getMemorizedPagesData(s, evaluations);
+            const oldCompletedJuzs = getCompletedJuzs(memData.oldSet);
+            const totalCompletedJuzs = getCompletedJuzs(memData.totalSet);
+            const newCompletedJuzs = totalCompletedJuzs.filter(j => !oldCompletedJuzs.includes(j));
+
+            return {
+                id: s.id,
+                name: s.name,
+                isAmeer: ameerId === s.id,
+                isDeputyAmeer: deputyId === s.id,
+                isAlAmeen: !!s.isAlAmeen,
+                oldPagesText: memData.oldCount > 0 ? memData.oldStr : '',
+                oldJuzsText: oldCompletedJuzs.length > 0 ? formatJuzsFromNumbers(oldCompletedJuzs) : '',
+                oldJuzsCount: oldCompletedJuzs.length,
+                oldPagesCount: memData.oldCount,
+                newPagesText: memData.newCount > 0 ? memData.newStr : '',
+                newJuzsText: newCompletedJuzs.length > 0 ? formatJuzsFromNumbers(newCompletedJuzs) : '',
+                newJuzsCount: newCompletedJuzs.length,
+                newPagesCount: memData.newCount,
+            };
+        };
+
         halaqas.forEach(h => {
             const numStr = extractNumber(h.name, h.id);
             const hStudents = (students || [])
                 .filter(s => s.halaqaId !== undefined && s.halaqaId !== null && (String(s.halaqaId) === String(h.id) || Number(s.halaqaId) === Number(h.id)))
                 .sort(compareStudentsByNumber)
-                .map(s => ({
-                    id: s.id,
-                    name: s.name,
-                    isAmeer: h.ameerStudentId === s.id,
-                    isDeputyAmeer: h.deputyAmeerStudentId === s.id,
-                    isAlAmeen: !!s.isAlAmeen
-                }));
+                .map(s => mapStudentWithMem(s, h.ameerStudentId, h.deputyAmeerStudentId));
             items.push({
                 id: `mem_${h.id}`,
                 originalId: h.id,
@@ -572,13 +638,7 @@ export const CardsManager: React.FC = () => {
             const shStudents = (students || [])
                 .filter(s => s.sardHalaqaId !== undefined && s.sardHalaqaId !== null && (String(s.sardHalaqaId) === String(sh.id) || Number(s.sardHalaqaId) === Number(sh.id)))
                 .sort(compareStudentsByNumber)
-                .map(s => ({
-                    id: s.id,
-                    name: s.name,
-                    isAmeer: sh.ameerStudentId === s.id,
-                    isDeputyAmeer: sh.deputyAmeerStudentId === s.id,
-                    isAlAmeen: !!s.isAlAmeen
-                }));
+                .map(s => mapStudentWithMem(s, sh.ameerStudentId, sh.deputyAmeerStudentId));
             items.push({
                 id: `sard_${sh.id}`,
                 originalId: sh.id,
@@ -631,7 +691,7 @@ export const CardsManager: React.FC = () => {
         });
 
         return items;
-    }, [halaqas, sardHalaqas, users, students, memorizationColor, sardColor, customHalaqaTypes, genericCardsCount, genericCardsColor]);
+    }, [halaqas, sardHalaqas, users, students, evaluations, memorizationColor, sardColor, customHalaqaTypes, genericCardsCount, genericCardsColor]);
 
     const filteredHalaqaItems = useMemo(() => {
         let result = allHalaqaItems;
@@ -1137,7 +1197,9 @@ export const CardsManager: React.FC = () => {
         cardHMM: number = 210,
         isTypeHidden: boolean = hideHalaqaType,
         cardMode: 'number_only' | 'with_students' = halaqaCardMode,
-        isAmeerHighlighted: boolean = highlightAmeer
+        isAmeerHighlighted: boolean = highlightAmeer,
+        includeMemColumns: boolean = showMemColumns,
+        memColumnsFillMode: 'empty' | 'filled' = memColumnsMode
     ) => {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
@@ -1383,15 +1445,308 @@ export const CardsManager: React.FC = () => {
             ctx.fillStyle = '#065F46';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(`📋  أسماء طلاب الحلقة (${(target.students || []).length} طالب)`, width / 2, listY + ribbonH / 2);
+            const ribbonTitle = includeMemColumns
+                ? memColumnsFillMode === 'filled'
+                    ? `📋  كشف طلاب الحلقة — الحفظ القديم والجديد (${(target.students || []).length} طالب)`
+                    : `📋  كشف طلاب الحلقة — تسجيل الحفظ القديم والجديد (${(target.students || []).length} طالب)`
+                : `📋  أسماء طلاب الحلقة (${(target.students || []).length} طالب)`;
+            ctx.fillText(ribbonTitle, width / 2, listY + ribbonH / 2);
             ctx.restore();
 
             // Students Content
             const studentsList = target.students || [];
-            const contentTop = listY + ribbonH + 12;
-            const contentH = listH - ribbonH - 24;
+            const contentTop = listY + ribbonH + 10;
+            const contentH = listH - ribbonH - 20;
 
-            if (studentsList.length > 0) {
+            if (includeMemColumns) {
+                // TABLE LAYOUT WITH 2 EXTRA COLUMNS: الحفظ القديم + الحفظ الجديد (فارغين أو معبأين بالبيانات)
+                const tablePad = 10;
+                const tableX = bannerX + tablePad;
+                const tableW = bannerW - tablePad * 2;
+
+                // RTL columns (Right -> Left): م | اسم الطالب | الحفظ القديم | الحفظ الجديد
+                const colNumW = 50;
+                const colMemW = Math.round((tableW - colNumW) * 0.285);
+                const colNameW = tableW - colNumW - colMemW * 2;
+
+                const colNumX = tableX + tableW - colNumW;
+                const colNameX = colNumX - colNameW;
+                const colOldX = colNameX - colMemW;
+                const colNewX = tableX;
+
+                const isFilledMode = memColumnsFillMode === 'filled';
+                const headerH = isFilledMode ? 48 : 42;
+                const headerY = contentTop;
+
+                // Draw Table Header
+                ctx.save();
+                ctx.fillStyle = '#ECFDF5';
+                ctx.fillRect(tableX, headerY, tableW, headerH);
+                ctx.strokeStyle = '#94A3B8';
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect(tableX, headerY, tableW, headerH);
+
+                // Header vertical dividers
+                [colNumX, colNameX, colOldX].forEach((divX) => {
+                    ctx.beginPath();
+                    ctx.moveTo(divX, headerY);
+                    ctx.lineTo(divX, headerY + headerH);
+                    ctx.stroke();
+                });
+
+                ctx.fillStyle = '#065F46';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = '900 18px Tajawal, Cairo, sans-serif';
+                ctx.fillText('م', colNumX + colNumW / 2, headerY + headerH / 2);
+                ctx.fillText('اسم الطالب', colNameX + colNameW / 2, headerY + headerH / 2);
+
+                if (isFilledMode) {
+                    ctx.font = '900 17px Tajawal, Cairo, sans-serif';
+                    ctx.fillText('الحفظ القديم', colOldX + colMemW / 2, headerY + 17);
+                    ctx.fillText('الحفظ الجديد', colNewX + colMemW / 2, headerY + 17);
+                    ctx.font = 'bold 11.5px Tajawal, Cairo, sans-serif';
+                    ctx.fillStyle = '#047857';
+                    ctx.fillText('(الصفحات / الأجزاء المكتملة)', colOldX + colMemW / 2, headerY + 36);
+                    ctx.fillText('(الصفحات / الأجزاء المكتملة)', colNewX + colMemW / 2, headerY + 36);
+                } else {
+                    ctx.font = '900 18px Tajawal, Cairo, sans-serif';
+                    ctx.fillText('الحفظ القديم', colOldX + colMemW / 2, headerY + headerH / 2);
+                    ctx.fillText('الحفظ الجديد', colNewX + colMemW / 2, headerY + headerH / 2);
+                }
+                ctx.restore();
+
+                // Helper to wrap & draw fitted memorization cell text strictly within cell bounds
+                const drawMemCellData = (
+                    pagesText: string | undefined,
+                    juzsText: string | undefined,
+                    juzsCount: number | undefined,
+                    pagesCount: number | undefined,
+                    cellX: number,
+                    cellY: number,
+                    cellW: number,
+                    cellH: number,
+                    juzColor: string
+                ) => {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(cellX + 3, cellY + 2, cellW - 6, cellH - 4);
+                    ctx.clip();
+
+                    const hasPages = !!(pagesText && pagesText !== '—');
+                    const hasJuzs = !!(juzsText && juzsText.trim().length > 0);
+
+                    if (!hasPages && !hasJuzs) {
+                        ctx.font = 'bold 16px Tajawal, Cairo, sans-serif';
+                        ctx.fillStyle = '#94A3B8';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText('—', cellX + cellW / 2, cellY + cellH / 2);
+                        ctx.restore();
+                        return;
+                    }
+
+                    const innerW = cellW - 14;
+                    const primaryRaw = hasPages ? `ص: ${pagesText}` : '';
+                    const secondaryRaw = hasJuzs
+                        ? `${(juzsCount || 0) === 1 ? 'جزء مكتمل' : 'أجزاء مكتملة'}: ${juzsText}`
+                        : (pagesCount && pagesCount > 0 && cellH >= 36 ? `(${pagesCount} صفحة)` : '');
+
+                    // Wrap or scale text helper
+                    const wrapTextToLines = (text: string, maxW: number, maxLines: number, fontSize: number): string[] => {
+                        ctx.font = `bold ${fontSize}px Tajawal, Cairo, sans-serif`;
+                        if (ctx.measureText(text).width <= maxW) return [text];
+                        if (maxLines <= 1) return [text];
+
+                        const tokens = text.split(/(?<=،)\s*|\s+/);
+                        const lines: string[] = [];
+                        let current = '';
+                        for (const tok of tokens) {
+                            const next = current ? `${current} ${tok}` : tok;
+                            if (ctx.measureText(next).width <= maxW) {
+                                current = next;
+                            } else {
+                                if (current) lines.push(current);
+                                current = tok;
+                                if (lines.length === maxLines - 1) break;
+                            }
+                        }
+                        if (current) lines.push(current);
+                        return lines.slice(0, maxLines);
+                    };
+
+                    const fitSingleLine = (text: string, startSize: number, minSize: number): { text: string; size: number } => {
+                        let size = startSize;
+                        while (size > minSize) {
+                            ctx.font = `bold ${size}px Tajawal, Cairo, sans-serif`;
+                            if (ctx.measureText(text).width <= innerW) break;
+                            size -= 0.5;
+                        }
+                        ctx.font = `bold ${size}px Tajawal, Cairo, sans-serif`;
+                        let out = text;
+                        if (ctx.measureText(out).width > innerW) {
+                            while (out.length > 4 && ctx.measureText(out + '…').width > innerW) {
+                                out = out.slice(0, -1);
+                            }
+                            out += '…';
+                        }
+                        return { text: out, size };
+                    };
+
+                    const maxPrimaryFont = Math.min(15.5, Math.max(10.5, cellH * 0.28));
+                    const maxSecondaryFont = Math.min(13.5, Math.max(9.5, cellH * 0.24));
+
+                    // Build final render lines
+                    const renderLines: { text: string; size: number; color: string }[] = [];
+
+                    if (primaryRaw) {
+                        let pSize = maxPrimaryFont;
+                        const allowTwoPrimary = !secondaryRaw || cellH >= 48;
+                        let pLines = wrapTextToLines(primaryRaw, innerW, allowTwoPrimary ? 2 : 1, pSize);
+                        while (pSize > 10 && pLines.some(l => {
+                            ctx.font = `bold ${pSize}px Tajawal, Cairo, sans-serif`;
+                            return ctx.measureText(l).width > innerW;
+                        })) {
+                            pSize -= 0.5;
+                            pLines = wrapTextToLines(primaryRaw, innerW, allowTwoPrimary ? 2 : 1, pSize);
+                        }
+                        pLines.forEach((l) => {
+                            const fitted = fitSingleLine(l, pSize, 9.5);
+                            renderLines.push({ text: fitted.text, size: fitted.size, color: '#0F172A' });
+                        });
+                    }
+
+                    if (secondaryRaw) {
+                        const fittedSec = fitSingleLine(secondaryRaw, maxSecondaryFont, 9.5);
+                        renderLines.push({
+                            text: fittedSec.text,
+                            size: fittedSec.size,
+                            color: hasJuzs ? juzColor : '#64748B',
+                        });
+                    }
+
+                    const lineSpacing = Math.max(1.5, Math.min(4, cellH * 0.06));
+                    const totalTextH = renderLines.reduce((acc, l) => acc + l.size, 0) + Math.max(0, renderLines.length - 1) * lineSpacing;
+                    let curY = cellY + (cellH - totalTextH) / 2;
+
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    renderLines.forEach((line) => {
+                        ctx.font = `bold ${line.size}px Tajawal, Cairo, sans-serif`;
+                        ctx.fillStyle = line.color;
+                        ctx.fillText(line.text, cellX + cellW / 2, curY + line.size / 2);
+                        curY += line.size + lineSpacing;
+                    });
+
+                    ctx.restore();
+                };
+
+                const bodyTop = headerY + headerH;
+                const bodyAvailH = listY + listH - 12 - bodyTop;
+                const displayRowsCount = studentsList.length > 0 ? studentsList.length : 12;
+                const maxRowH = 66;
+                const calcRowH = Math.floor(bodyAvailH / Math.max(1, displayRowsCount));
+                const rowH = Math.min(maxRowH, Math.max(24, calcRowH));
+
+                const baseNameFontSize = Math.min(24, Math.max(13, Math.round(rowH * 0.40)));
+
+                for (let idx = 0; idx < displayRowsCount; idx++) {
+                    const st = studentsList[idx];
+                    const rowY = bodyTop + idx * rowH;
+
+                    // Alternating row background for index & name cells; clean white for empty writable cells
+                    const rowBg = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+                    ctx.fillStyle = rowBg;
+                    ctx.fillRect(colNameX, rowY, colNameW + colNumW, rowH);
+
+                    ctx.fillStyle = isFilledMode ? rowBg : '#FFFFFF';
+                    ctx.fillRect(colNewX, rowY, colMemW * 2, rowH);
+
+                    // Crisp table grid borders
+                    ctx.strokeStyle = '#CBD5E1';
+                    ctx.lineWidth = 1.25;
+                    ctx.strokeRect(tableX, rowY, tableW, rowH);
+
+                    [colNumX, colNameX, colOldX].forEach((divX) => {
+                        ctx.beginPath();
+                        ctx.moveTo(divX, rowY);
+                        ctx.lineTo(divX, rowY + rowH);
+                        ctx.stroke();
+                    });
+
+                    // Number badge / index
+                    const numCenterX = colNumX + colNumW / 2;
+                    const numCenterY = rowY + rowH / 2;
+                    if (rowH >= 30) {
+                        const r = Math.min(15, Math.max(10, Math.round(rowH * 0.27)));
+                        ctx.beginPath();
+                        ctx.arc(numCenterX, numCenterY, r, 0, Math.PI * 2);
+                        ctx.fillStyle = st ? '#059669' : '#E2E8F0';
+                        ctx.fill();
+                        ctx.font = `bold ${Math.round(r * 1.05)}px Tajawal, Cairo, sans-serif`;
+                        ctx.fillStyle = st ? '#FFFFFF' : '#475569';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(String(idx + 1), numCenterX, numCenterY);
+                    } else {
+                        ctx.font = 'bold 13px Tajawal, Cairo, sans-serif';
+                        ctx.fillStyle = st ? '#065F46' : '#64748B';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(String(idx + 1), numCenterX, numCenterY);
+                    }
+
+                    // Student Name (auto-fitted cleanly within name column)
+                    if (st) {
+                        const maxNameW = colNameW - 22;
+                        let nameSize = baseNameFontSize;
+                        while (nameSize > 13.5) {
+                            ctx.font = `bold ${nameSize}px Tajawal, Cairo, sans-serif`;
+                            if (ctx.measureText(st.name).width <= maxNameW) break;
+                            nameSize -= 1;
+                        }
+                        ctx.font = `bold ${nameSize}px Tajawal, Cairo, sans-serif`;
+                        ctx.fillStyle = '#0F172A';
+                        ctx.textAlign = 'right';
+                        ctx.textBaseline = 'middle';
+
+                        let displayName = st.name;
+                        if (ctx.measureText(displayName).width > maxNameW) {
+                            while (displayName.length > 5 && ctx.measureText(displayName + '...').width > maxNameW) {
+                                displayName = displayName.slice(0, -1);
+                            }
+                            displayName += '...';
+                        }
+                        ctx.fillText(displayName, colNumX - 11, rowY + rowH / 2);
+
+                        // Fill Old & New Memorization cells if in 'filled' mode
+                        if (isFilledMode) {
+                            drawMemCellData(
+                                st.oldPagesText,
+                                st.oldJuzsText,
+                                st.oldJuzsCount,
+                                st.oldPagesCount,
+                                colOldX,
+                                rowY,
+                                colMemW,
+                                rowH,
+                                '#065F46'
+                            );
+                            drawMemCellData(
+                                st.newPagesText,
+                                st.newJuzsText,
+                                st.newJuzsCount,
+                                st.newPagesCount,
+                                colNewX,
+                                rowY,
+                                colMemW,
+                                rowH,
+                                '#0369A1'
+                            );
+                        }
+                    }
+                }
+            } else if (studentsList.length > 0) {
                 // ALWAYS Vertical single column: كل صف فيه اسم واحد فقط وبحجم أكبر وواضح
                 const colPadding = 14;
                 const colW = bannerW - colPadding * 2;
@@ -1824,14 +2179,14 @@ export const CardsManager: React.FC = () => {
         if (!currentItem) return;
 
         const canvas = document.createElement('canvas');
-        drawHalaqaCardOnCanvas(currentItem, canvas, appLogo, halaqaConfig.width, halaqaConfig.height, hideHalaqaType, halaqaCardMode, highlightAmeer)
+        drawHalaqaCardOnCanvas(currentItem, canvas, appLogo, halaqaConfig.width, halaqaConfig.height, hideHalaqaType, halaqaCardMode, highlightAmeer, showMemColumns, memColumnsMode)
             .then(() => {
                 setHalaqaPreviewUrl(canvas.toDataURL('image/png'));
             })
             .catch(err => {
                 console.error('Error drawing halaqa card preview:', err);
             });
-    }, [mainTab, activeHalaqaTargets, safeHalaqaPreviewIndex, appLogo, halaqaConfig, memorizationColor, sardColor, customHalaqaTypes, hideHalaqaType, genericCardsCount, genericCardsColor, halaqaCardMode, highlightAmeer]);
+    }, [mainTab, activeHalaqaTargets, safeHalaqaPreviewIndex, appLogo, halaqaConfig, memorizationColor, sardColor, customHalaqaTypes, hideHalaqaType, genericCardsCount, genericCardsColor, halaqaCardMode, highlightAmeer, showMemColumns, memColumnsMode]);
 
     const generateHalaqaPDF = async () => {
         if (activeHalaqaTargets.length === 0) {
@@ -1864,7 +2219,7 @@ export const CardsManager: React.FC = () => {
             const canvas = document.createElement('canvas');
             for (let i = 0; i < activeHalaqaTargets.length; i++) {
                 if (i > 0) pdf.addPage([docW, docH], pdfOrientation);
-                await drawHalaqaCardOnCanvas(activeHalaqaTargets[i], canvas, appLogo, halaqaConfig.width, halaqaConfig.height, hideHalaqaType, halaqaCardMode, highlightAmeer);
+                await drawHalaqaCardOnCanvas(activeHalaqaTargets[i], canvas, appLogo, halaqaConfig.width, halaqaConfig.height, hideHalaqaType, halaqaCardMode, highlightAmeer, showMemColumns, memColumnsMode);
                 const imgData = canvas.toDataURL('image/jpeg', 0.95);
                 // رسم البطاقة على كامل حجم الصفحة بدون أي هوامش فارغة (بطاقة لكل صفحة)
                 pdf.addImage(imgData, 'JPEG', 0, 0, docW, docH);
@@ -1928,7 +2283,9 @@ export const CardsManager: React.FC = () => {
                         cardHMM,
                         hideHalaqaType,
                         halaqaCardMode,
-                        highlightAmeer
+                        highlightAmeer,
+                        showMemColumns,
+                        memColumnsMode
                     );
                     const imgData = canvas.toDataURL('image/jpeg', 0.88);
 
@@ -4463,37 +4820,117 @@ export const CardsManager: React.FC = () => {
                                     </button>
                                 </div>
 
-                                {/* خيار فرعي: تمييز أمير الحلقة أو إزالة التمييز عند اختيار قائمة أسماء الطلاب */}
+                                {/* خيارات فرعية لقائمة أسماء الطلاب: إضافة عمودي الحفظ القديم والجديد، وإبقاء تمييز الأمير ونائبه عند عدم تفعيل العمودين */}
                                 {halaqaCardMode === 'with_students' && (
-                                    <div className="mt-2.5 p-3 bg-amber-50/80 dark:bg-gray-700/60 border border-amber-200 dark:border-gray-600 rounded-xl transition-all shadow-2xs animate-fade-in">
-                                        <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
-                                            <div className="flex items-start gap-2">
-                                                <span className="text-base mt-0.5">👑</span>
-                                                <div className="flex flex-col">
-                                                    <span className="text-xs font-bold text-gray-800 dark:text-gray-100 flex items-center gap-1.5">
-                                                        <span>تمييز اسم أمير الحلقة</span>
-                                                        <span className="text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 px-1.5 py-0.2 rounded font-normal">
-                                                            الافتراضي
+                                    <div className="mt-2.5 space-y-2.5 animate-fade-in">
+                                        {/* 1. خيار إضافة عمودي الحفظ القديم والحفظ الجديد */}
+                                        <div className="p-3 bg-emerald-50/90 dark:bg-gray-700/70 border border-emerald-200 dark:border-gray-600 rounded-xl transition-all shadow-2xs space-y-2.5">
+                                            <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                                                <div className="flex items-start gap-2 min-w-0">
+                                                    <span className="text-base mt-0.5 shrink-0">📊</span>
+                                                    <div className="flex flex-col min-w-0">
+                                                        <span className="text-xs font-bold text-gray-800 dark:text-gray-100 leading-snug">
+                                                            إضافة عمودي الحفظ القديم والحفظ الجديد
                                                         </span>
-                                                    </span>
-                                                    <span className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight mt-0.5">
-                                                        {highlightAmeer
-                                                            ? 'مفعّل: يظهر أمير الحلقة بلون مُميّز وشارة «أمير الحلقة» (افتراضي)'
-                                                            : 'معطّل: يظهر اسم أمير الحلقة كبقية الطلاب بدون أي تمييز'}
-                                                    </span>
+                                                        <span className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight mt-0.5">
+                                                            {showMemColumns
+                                                                ? 'مفعّل: إضافة عمود للحفظ القديم وعمود للحفظ الجديد بجانب أسماء الطلاب'
+                                                                : 'معطّل: عرض أسماء الطلاب فقط بدون أعمدة إضافية'}
+                                                        </span>
+                                                    </div>
                                                 </div>
+                                                <div className="relative shrink-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="sr-only"
+                                                        checked={showMemColumns}
+                                                        onChange={(e) => handleToggleShowMemColumns(e.target.checked)}
+                                                    />
+                                                    <div className={`block w-10 h-5 rounded-full transition-colors ${showMemColumns ? 'bg-emerald-600' : 'bg-gray-300 dark:bg-gray-600'}`}></div>
+                                                    <div className={`absolute left-0.5 top-0.5 bg-white w-4 h-4 rounded-full transition-transform duration-200 shadow-xs ${showMemColumns ? 'transform translate-x-5' : ''}`}></div>
+                                                </div>
+                                            </label>
+
+                                            {/* محتوى العمودين عند التفعيل: فارغين للتسجيل اليدوي أو معبأين بالبيانات */}
+                                            {showMemColumns && (
+                                                <div className="pt-2 border-t border-emerald-200/80 dark:border-gray-600 space-y-1.5">
+                                                    <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 block">
+                                                        محتوى عمودي الحفظ القديم والحفظ الجديد:
+                                                    </span>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleMemColumnsModeChange('empty')}
+                                                            className={`p-2.5 rounded-xl border-2 text-right transition-all flex flex-col gap-0.5 cursor-pointer ${
+                                                                memColumnsMode === 'empty'
+                                                                    ? 'border-emerald-600 bg-white dark:bg-gray-800 text-emerald-950 dark:text-emerald-200 shadow-xs'
+                                                                    : 'border-gray-200 dark:border-gray-600 bg-white/60 dark:bg-gray-800/40 text-gray-600 dark:text-gray-300 hover:bg-white'
+                                                            }`}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-1">
+                                                                <span className="text-[11px] font-black">حقول فارغة</span>
+                                                                <span className="text-xs">✍️</span>
+                                                            </div>
+                                                            <span className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight">
+                                                                لتسجيل البيانات يدوياً بعد الطباعة
+                                                            </span>
+                                                        </button>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleMemColumnsModeChange('filled')}
+                                                            className={`p-2.5 rounded-xl border-2 text-right transition-all flex flex-col gap-0.5 cursor-pointer ${
+                                                                memColumnsMode === 'filled'
+                                                                    ? 'border-emerald-600 bg-white dark:bg-gray-800 text-emerald-950 dark:text-emerald-200 shadow-xs'
+                                                                    : 'border-gray-200 dark:border-gray-600 bg-white/60 dark:bg-gray-800/40 text-gray-600 dark:text-gray-300 hover:bg-white'
+                                                            }`}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-1">
+                                                                <span className="text-[11px] font-black">معبأة بالبيانات</span>
+                                                                <span className="text-xs">📖</span>
+                                                            </div>
+                                                            <span className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight">
+                                                                بالصفحات والأجزاء المكتملة تلقائياً
+                                                            </span>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* 2. خيار تمييز الأمير ونائبه (يظهر عند طباعة القوائم بدون عمودي الحفظ القديم والحفظ الجديد) */}
+                                        {!showMemColumns && (
+                                            <div className="p-3 bg-amber-50/80 dark:bg-gray-700/60 border border-amber-200 dark:border-gray-600 rounded-xl transition-all shadow-2xs">
+                                                <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                                                    <div className="flex items-start gap-2 min-w-0">
+                                                        <span className="text-base mt-0.5 shrink-0">👑</span>
+                                                        <div className="flex flex-col min-w-0">
+                                                            <span className="text-xs font-bold text-gray-800 dark:text-gray-100 flex flex-wrap items-center gap-1.5">
+                                                                <span>تمييز اسم أمير الحلقة ونائبه</span>
+                                                                <span className="text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 px-1.5 py-0.2 rounded font-normal">
+                                                                    الافتراضي
+                                                                </span>
+                                                            </span>
+                                                            <span className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight mt-0.5">
+                                                                {highlightAmeer
+                                                                    ? 'مفعّل: يظهر أمير الحلقة ونائبه بلون مُميّز وشارة خاصة'
+                                                                    : 'معطّل: يظهر اسم أمير الحلقة ونائبه كبقية الطلاب بدون أي تمييز'}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="relative shrink-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="sr-only"
+                                                            checked={highlightAmeer}
+                                                            onChange={(e) => handleToggleHighlightAmeer(e.target.checked)}
+                                                        />
+                                                        <div className={`block w-10 h-5 rounded-full transition-colors ${highlightAmeer ? 'bg-amber-600' : 'bg-gray-300 dark:bg-gray-600'}`}></div>
+                                                        <div className={`absolute left-0.5 top-0.5 bg-white w-4 h-4 rounded-full transition-transform duration-200 shadow-xs ${highlightAmeer ? 'transform translate-x-5' : ''}`}></div>
+                                                    </div>
+                                                </label>
                                             </div>
-                                            <div className="relative shrink-0">
-                                                <input
-                                                    type="checkbox"
-                                                    className="sr-only"
-                                                    checked={highlightAmeer}
-                                                    onChange={(e) => handleToggleHighlightAmeer(e.target.checked)}
-                                                />
-                                                <div className={`block w-10 h-5 rounded-full transition-colors ${highlightAmeer ? 'bg-amber-600' : 'bg-gray-300 dark:bg-gray-600'}`}></div>
-                                                <div className={`absolute left-0.5 top-0.5 bg-white w-4 h-4 rounded-full transition-transform duration-200 shadow-xs ${highlightAmeer ? 'transform translate-x-5' : ''}`}></div>
-                                            </div>
-                                        </label>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -4827,7 +5264,11 @@ export const CardsManager: React.FC = () => {
                                         </h4>
                                         <p className="text-xs text-emerald-700 dark:text-emerald-400 font-bold mt-0.5">
                                             {halaqaCardMode === 'with_students'
-                                                ? `📋 النمط: رقم الحلقة كعنوان + قائمة الطلاب عمودياً (${highlightAmeer ? 'مع تمييز أمير الحلقة 👑' : 'بدون تمييز لأمير الحلقة'})`
+                                                ? showMemColumns
+                                                    ? memColumnsMode === 'filled'
+                                                        ? '📊 النمط: قائمة الطلاب مع عمودي الحفظ القديم والجديد (معبأة بالصفحات والأجزاء المكتملة)'
+                                                        : '✍️ النمط: قائمة الطلاب مع عمودي الحفظ القديم والجديد (حقول فارغة للتسجيل اليدوي)'
+                                                    : `📋 النمط: رقم الحلقة كعنوان + قائمة الطلاب عمودياً (${highlightAmeer ? 'مع تمييز أمير الحلقة ونائبه 👑' : 'بدون تمييز لأمير الحلقة ونائبه'})`
                                                 : '🔢 النمط: رقم الحلقة بحجم كبير في المنتصف'}
                                         </p>
                                     </div>
