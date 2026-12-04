@@ -133,14 +133,6 @@ export async function getPageVerseData(pageNumber: number): Promise<PageVerseDat
     const result: PageVerseData = { wordsByLine };
     memoryCache.set(pageNumber, result);
 
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        localStorage.setItem(`mushaf_page_verses_v1_${pageNumber}`, JSON.stringify(result));
-      } catch {
-        // quota exceeded or private mode
-      }
-    }
-
     return result;
   } catch (e) {
     console.warn(`Could not fetch verse line data for page ${pageNumber}`, e);

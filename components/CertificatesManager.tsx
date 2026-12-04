@@ -7,6 +7,7 @@ import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
 import { HexColorPicker } from "react-colorful";
 import { parseSafeNumber, safeNumberVal } from '../utils/juzUtils';
+import { safeLocalStorage, CERTIFICATE_CONFIG_KEY } from '../utils/storage';
 
 interface CertificateConfig {
     templateImage: string | null;
@@ -73,6 +74,16 @@ export const CertificatesManager: React.FC = () => {
         }
         return DEFAULT_CONFIG;
     });
+
+    useEffect(() => {
+        if (!config.templateImage) {
+            void safeLocalStorage.getLargeJson<CertificateConfig>(CERTIFICATE_CONFIG_KEY).then((full) => {
+                if (full && full.templateImage) {
+                    setConfig(prev => (prev.templateImage ? prev : { ...DEFAULT_CONFIG, ...prev, ...full }));
+                }
+            });
+        }
+    }, []);
 
     useEffect(() => {
         if (setCertificateConfig) {
@@ -169,7 +180,7 @@ export const CertificatesManager: React.FC = () => {
     };
 
     const saveAsDefault = () => {
-        localStorage.setItem('simpleCertificateConfig', JSON.stringify(config));
+        safeLocalStorage.setLargeJson(CERTIFICATE_CONFIG_KEY, config);
         showToast('✅ تم حفظ الإعدادات كافتراضية');
     };
 

@@ -920,7 +920,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
   return (
     <>
-    <div className="bg-white p-6 rounded-3xl shadow-xl border border-gray-100 dark:bg-gray-800 dark:border-gray-700 max-w-2xl mx-auto min-h-[400px]">
+    <div className="bg-white p-3 sm:p-6 rounded-3xl shadow-xl border border-gray-100 dark:bg-gray-800 dark:border-gray-700 max-w-2xl mx-auto min-h-[400px]">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-8 pb-4 border-b border-gray-100 dark:border-gray-700">
              <div className="flex items-center gap-3">
@@ -1103,24 +1103,24 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
             const isActiveAmeer = canSeeAmeer && activeHalaqa?.ameerStudentId === activeStudent.id;
 
             return (
-              <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
-                <div className="bg-indigo-50 dark:bg-indigo-900/30 p-4 rounded-2xl border border-indigo-100 dark:border-indigo-800">
-                    <div className="flex items-center gap-2">
+              <div className="space-y-4 sm:space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
+                <div className="bg-indigo-50 dark:bg-indigo-900/30 p-2.5 sm:p-4 rounded-2xl border border-indigo-100 dark:border-indigo-800">
+                    <div className="flex items-center gap-2 px-0.5">
                         <span className="text-xl">{isActiveAmeer ? '👑' : '👤'}</span>
                         {activeStudent.studentNumber !== undefined && (
                             <span className="px-2 py-0.5 rounded-lg text-xs font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200">
                                 #{activeStudent.studentNumber}
                             </span>
                         )}
-                        <p className={`text-lg font-black mb-0.5 ${isActiveAmeer ? 'text-amber-800 dark:text-amber-300' : 'text-indigo-900 dark:text-indigo-100'}`}>{activeStudent.name}</p>
+                        <p className={`text-base sm:text-lg font-black mb-0.5 ${isActiveAmeer ? 'text-amber-800 dark:text-amber-300' : 'text-indigo-900 dark:text-indigo-100'}`}>{activeStudent.name}</p>
                     </div>
                     {isActiveAmeer && (
-                        <p className="text-xs font-bold text-amber-700 dark:text-amber-400 -mt-0.5 mb-1">
+                        <p className="text-xs font-bold text-amber-700 dark:text-amber-400 -mt-0.5 mb-1 px-0.5">
                             (أمير الحلقة)
                         </p>
                     )}
                     {activeStudent.isAlAmeen && (
-                        <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-1">
+                        <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-1 px-0.5">
                             (من طلاب الأمين)
                         </p>
                     )}
@@ -1131,7 +1131,7 @@ export const TestEvaluationForm: React.FC<TestEvaluationFormProps> = ({ teacherI
 
                     {/* بطاقة ضابط وتفعيل المقاطع المقترحة للاختبار */}
                     {activeStudentPassagesInfo && (
-                      <div className="my-2 sm:my-3 -mx-2 sm:mx-0 rounded-xl sm:rounded-2xl border sm:border-2 border-amber-300/90 dark:border-amber-700/80 bg-gradient-to-br from-amber-500/10 via-amber-50/40 to-amber-500/5 dark:from-amber-950/40 dark:via-gray-900/80 dark:to-gray-900/60 p-2 sm:p-4.5 shadow-xs space-y-2.5 sm:space-y-3.5">
+                      <div className="my-2 sm:my-3 rounded-xl sm:rounded-2xl border sm:border-2 border-amber-300/90 dark:border-amber-700/80 bg-gradient-to-br from-amber-500/10 via-amber-50/40 to-amber-500/5 dark:from-amber-950/40 dark:via-gray-900/80 dark:to-gray-900/60 p-2.5 sm:p-4.5 shadow-xs space-y-2.5 sm:space-y-3.5">
                         {/* العنوان وزر تفعيل/إلغاء المقاطع المقترحة */}
                         <div className="space-y-2 sm:space-y-3 pb-2 sm:pb-3 border-b border-amber-200/80 dark:border-amber-800/70">
                           {/* سطر معلومات المقاطع المطلوبة ومستوى الطالب */}

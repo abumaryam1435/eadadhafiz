@@ -50,9 +50,34 @@ async function getBrowser() {
   return browserInstance;
 }
 
+function parseCliConfig() {
+  const args = process.argv.slice(2);
+  let port = Number(process.env.DEFAULT_APP_PORT) || 3000;
+  let host = "0.0.0.0";
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--port" && args[i + 1]) {
+      const parsed = parseInt(args[i + 1], 10);
+      if (!isNaN(parsed) && parsed > 0) port = parsed;
+      i++;
+    } else if (arg.startsWith("--port=")) {
+      const parsed = parseInt(arg.slice("--port=".length), 10);
+      if (!isNaN(parsed) && parsed > 0) port = parsed;
+    } else if (arg === "--host" && args[i + 1]) {
+      host = args[i + 1];
+      i++;
+    } else if (arg.startsWith("--host=")) {
+      host = arg.slice("--host=".length);
+    }
+  }
+
+  return { port, host };
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const { port: PORT, host: HOST } = parseCliConfig();
 
   // Middleware for parsing large HTML payloads
   app.use(express.json({ limit: '50mb' }));
@@ -184,17 +209,33 @@ async function startServer() {
   });
 
   let vite: any = null;
-  // Vite middleware for development
+  // Vite middleware for development (start initializing immediately without blocking port bind)
   if (process.env.NODE_ENV !== "production") {
-    vite = await createViteServer({
+    const vitePromise = createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
         allowedHosts: true,
       },
       appType: "spa",
+    }).then((instance) => {
+      vite = instance;
+      return instance;
     });
-    app.use(vite.middlewares);
+
+    vitePromise.catch((err) => {
+      console.error("Failed to initialize Vite dev server:", err);
+    });
+
+    app.use(async (req, res, next) => {
+      try {
+        const viteServer = vite || (await vitePromise);
+        viteServer.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
@@ -203,18 +244,32 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, "0.0.0.0", () => {
-    console.log(`\n  VITE v6.2.0  ready in 150 ms\n`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`\n  VITE v6.2.0  ready\n`);
     console.log(`  ➜  Local:   http://localhost:${PORT}/`);
-    console.log(`  ➜  Network: http://0.0.0.0:${PORT}/\n`);
+    console.log(`  ➜  Network: http://${HOST}:${PORT}/\n`);
   });
 
+  server.on("error", (err) => {
+    console.error("HTTP server error:", err);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    const forceExitTimer = setTimeout(() => process.exit(0), 1500);
+    forceExitTimer.unref?.();
+
     try {
+      server.closeAllConnections?.();
+      server.close();
       if (vite) await vite.close();
       if (browserInstance) await browserInstance.close();
     } catch (_) {}
-    server.close(() => process.exit(0));
+    process.exit(0);
   };
 
   process.on("SIGTERM", shutdown);

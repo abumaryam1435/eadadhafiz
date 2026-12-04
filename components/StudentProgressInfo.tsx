@@ -1008,25 +1008,35 @@ export const StudentProgressInfo: React.FC<StudentProgressInfoProps> = ({ studen
           )}
         </div>
 
-        {/* شبكة الحفظ القديم والجديد جنباً إلى جنب في شاشة الهاتف */}
+        {/* شبكة الحفظ القديم والجديد جنباً إلى جنب مع عرض كامل للنطاقات بدون اقتصاص */}
         <div className="grid grid-cols-2 gap-2 text-xs">
           {/* صندوق الحفظ القديم */}
-          <div className="bg-emerald-50/90 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 p-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 flex flex-col justify-between gap-1 shadow-2xs">
-            <div className="font-black text-[11px] sm:text-xs text-emerald-950 dark:text-emerald-100 pb-1 border-b border-emerald-200/60 dark:border-emerald-800/60 flex items-center gap-1">
-              <span>📖</span>
-              <span>الحفظ القديم</span>
-            </div>
-            <div className="flex flex-col gap-0.5 text-[11px]">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-emerald-800/80 dark:text-emerald-300/80 font-bold shrink-0 text-[10px]">الصفحات:</span>
-                <span className="font-black bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 text-right truncate text-[10px] sm:text-[11px]">
-                  {pagesData.oldStr || 'لا يوجد'}
+          <div className="min-w-0 bg-emerald-50/90 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 p-2 sm:p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/80 flex flex-col justify-start gap-1.5 shadow-2xs">
+            <div className="font-black text-[11px] sm:text-xs text-emerald-950 dark:text-emerald-100 pb-1 border-b border-emerald-200/60 dark:border-emerald-800/60 flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <span>📖</span>
+                <span>الحفظ القديم</span>
+              </div>
+              {pagesData.oldCount > 0 && (
+                <span className="text-[9.5px] sm:text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-100/90 dark:bg-emerald-900/60 px-1.5 py-0.5 rounded shrink-0">
+                  {toArabicDigits(pagesData.oldCount)} ص
                 </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-1 text-[11px] min-w-0">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="text-emerald-800/80 dark:text-emerald-300/80 font-bold text-[10px]">الصفحات:</span>
+                <div
+                  dir="rtl"
+                  className="w-full font-black bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 text-right whitespace-normal break-words leading-relaxed text-[11px] sm:text-xs"
+                >
+                  {pagesData.oldStr || 'لا يوجد'}
+                </div>
               </div>
               {oldCompletedJuzs.length > 0 && (
-                <div className="flex items-center justify-between gap-1 text-[10px] text-emerald-800/90 dark:text-emerald-300/90 pt-0.5">
-                  <span className="font-bold shrink-0 text-[9px]">الأجزاء:</span>
-                  <span className="font-extrabold text-emerald-950 dark:text-emerald-100 truncate text-[10px]">
+                <div className="flex flex-wrap items-baseline justify-between gap-1 text-[10px] text-emerald-800/90 dark:text-emerald-300/90 pt-0.5 min-w-0">
+                  <span className="font-bold shrink-0 text-[9.5px]">الأجزاء:</span>
+                  <span className="font-extrabold text-emerald-950 dark:text-emerald-100 whitespace-normal break-words leading-snug text-[10.5px] sm:text-[11px]">
                     {oldJuzsFormatted.formatted} ({toArabicDigits(oldJuzsFormatted.count)})
                   </span>
                 </div>
@@ -1035,22 +1045,32 @@ export const StudentProgressInfo: React.FC<StudentProgressInfoProps> = ({ studen
           </div>
 
           {/* صندوق الحفظ الجديد */}
-          <div className="bg-blue-50/90 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 p-2 rounded-xl border border-blue-200 dark:border-blue-800/80 flex flex-col justify-between gap-1 shadow-2xs">
-            <div className="font-black text-[11px] sm:text-xs text-blue-950 dark:text-blue-100 pb-1 border-b border-blue-200/60 dark:border-blue-800/60 flex items-center gap-1">
-              <span>✨</span>
-              <span>الحفظ الجديد</span>
-            </div>
-            <div className="flex flex-col gap-0.5 text-[11px]">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-blue-800/80 dark:text-blue-300/80 font-bold shrink-0 text-[10px]">الصفحات:</span>
-                <span className="font-black bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-100 text-right truncate text-[10px] sm:text-[11px]">
-                  {pagesData.newStr || 'لا يوجد'}
+          <div className="min-w-0 bg-blue-50/90 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 p-2 sm:p-2.5 rounded-xl border border-blue-200 dark:border-blue-800/80 flex flex-col justify-start gap-1.5 shadow-2xs">
+            <div className="font-black text-[11px] sm:text-xs text-blue-950 dark:text-blue-100 pb-1 border-b border-blue-200/60 dark:border-blue-800/60 flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <span>✨</span>
+                <span>الحفظ الجديد</span>
+              </div>
+              {pagesData.newCount > 0 && (
+                <span className="text-[9.5px] sm:text-[10px] font-extrabold text-blue-700 dark:text-blue-300 bg-blue-100/90 dark:bg-blue-900/60 px-1.5 py-0.5 rounded shrink-0">
+                  {toArabicDigits(pagesData.newCount)} ص
                 </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-1 text-[11px] min-w-0">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="text-blue-800/80 dark:text-blue-300/80 font-bold text-[10px]">الصفحات:</span>
+                <div
+                  dir="rtl"
+                  className="w-full font-black bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-100 text-right whitespace-normal break-words leading-relaxed text-[11px] sm:text-xs"
+                >
+                  {pagesData.newStr || 'لا يوجد'}
+                </div>
               </div>
               {newCompletedJuzs.length > 0 && (
-                <div className="flex items-center justify-between gap-1 text-[10px] text-blue-800/90 dark:text-blue-300/90 pt-0.5">
-                  <span className="font-bold shrink-0 text-[9px]">الأجزاء:</span>
-                  <span className="font-extrabold text-blue-950 dark:text-blue-100 truncate text-[10px]">
+                <div className="flex flex-wrap items-baseline justify-between gap-1 text-[10px] text-blue-800/90 dark:text-blue-300/90 pt-0.5 min-w-0">
+                  <span className="font-bold shrink-0 text-[9.5px]">الأجزاء:</span>
+                  <span className="font-extrabold text-blue-950 dark:text-blue-100 whitespace-normal break-words leading-snug text-[10.5px] sm:text-[11px]">
                     {newJuzsFormatted.formatted} ({toArabicDigits(newJuzsFormatted.count)})
                   </span>
                 </div>

@@ -46,8 +46,28 @@
         })();
       }
 
-      // 3. Safe Storage Polyfill for Safari Private Browsing & Restricted Environments
+      // 3. Safe Storage Polyfill for Safari Private Browsing & Restricted Environments (with iOS quota self-healing)
       (function() {
+        function isQuotaErr(e) {
+          if (!e) return false;
+          var name = String(e.name || '');
+          var msg = String(e.message || '').toLowerCase();
+          return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014 || msg.indexOf('quota') !== -1 || msg.indexOf('exceeded') !== -1;
+        }
+        function purgeOldCaches(storage) {
+          try {
+            var toRemove = [];
+            for (var i = 0; i < storage.length; i++) {
+              var k = storage.key(i);
+              if (k && k.indexOf('mushaf_page_verses_v1_') === 0) {
+                toRemove.push(k);
+              }
+            }
+            for (var j = 0; j < toRemove.length; j++) {
+              try { storage.removeItem(toRemove[j]); } catch (_) {}
+            }
+          } catch (_) {}
+        }
         function createSafeStorage(type) {
           var memoryStore = {};
           var storageAvailable = false;
@@ -55,9 +75,23 @@
             var storage = window[type];
             var testKey = '__safari_test__';
             if (storage) {
-              storage.setItem(testKey, testKey);
-              storage.removeItem(testKey);
-              storageAvailable = true;
+              try {
+                storage.setItem(testKey, testKey);
+                storage.removeItem(testKey);
+                storageAvailable = true;
+              } catch (e) {
+                if (type === 'localStorage' && isQuotaErr(e)) {
+                  // Storage IS available, just full — purge rebuildable caches and keep real localStorage intact
+                  purgeOldCaches(storage);
+                  try {
+                    storage.setItem(testKey, testKey);
+                    storage.removeItem(testKey);
+                  } catch (_) {}
+                  storageAvailable = true;
+                } else {
+                  storageAvailable = false;
+                }
+              }
             }
           } catch (e) {
             storageAvailable = false;

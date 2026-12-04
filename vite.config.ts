@@ -17,6 +17,22 @@ export default defineConfig(({ mode }) => {
         host: '0.0.0.0',
         allowedHosts: true,
         hmr: false,
+        ws: false,
+        watch: {
+          ignored: [
+            '**/node_modules/**',
+            '**/dist/**',
+            '**/functions/**',
+            '**/google-script/**',
+            '**/.aistudio/**',
+            '**/*.cjs',
+            '**/*.sh',
+            '**/*.py',
+            '**/*.zip',
+            '**/*.pdf',
+            '**/*.txt',
+          ],
+        },
       },
       plugins: [
         react(),
@@ -46,6 +62,7 @@ export default defineConfig(({ mode }) => {
         dedupe: ['react', 'react-dom'],
       },
       optimizeDeps: {
+        entries: ['index.html'],
         include: ['react', 'react-dom', 'react-dom/client'],
       }
     };

@@ -1,4 +1,4 @@
-import React, { useState, useContext, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useContext, useMemo, useRef, useEffect, useCallback } from 'react';
 import { AppContext } from '../App';
 import { Evaluation, AttendanceStatus, PerformanceLevel, UserRole, AbsenceReason, PeriodicReviewStatus, EvaluationType, ScoreFilterConfig } from '../types';
 import { renderCell, translationMap, exportToWord } from '../utils/exportWord';
@@ -126,6 +126,10 @@ interface SummaryRow {
     [key: string]: any;
   }
 
+  const EMPTY_ARRAY: any[] = [];
+  const EMPTY_RECORD: Record<string, any> = {};
+  const NOOP = () => {};
+
   const TestsSummaryMatrix: React.FC<{ 
     data: SummaryRow[]; 
     headers: any[]; 
@@ -193,6 +197,8 @@ interface SummaryRow {
         };
     }, []);
 
+    const summaryHeadersKey = useMemo(() => headers.map(h => h.key).join('|'), [headers]);
+
     useEffect(() => {
         const saved = localStorage.getItem('testsSummaryReportSelectedColumns');
         const baseOrder = headers.map(h => h.key);
@@ -227,7 +233,8 @@ interface SummaryRow {
             setSelectedSummaryColumnKeys(baseOrder);
             setSummaryColumnOrder(baseOrder);
         }
-    }, [headers]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [summaryHeadersKey]);
 
     const moveSummaryColumn = (key: string, direction: 'up' | 'down') => {
         if (key === 'sequence') return;
@@ -304,7 +311,7 @@ interface SummaryRow {
 
     const testOptions = useMemo(() => {
         return headers
-            .filter(h => !['studentNumber', 'studentName', 'level', 'totalScore'].includes(h.key))
+            .filter(h => !['sequence', 'studentNumber', 'studentName', 'level', 'memorizedJuzsCount', 'totalScore'].includes(h.key))
             .map(h => ({ id: h.key, name: h.label }));
     }, [headers]);
 
@@ -316,7 +323,7 @@ interface SummaryRow {
 
         if (summaryTestKeys.length > 0 && !summaryTestKeys.includes('all')) {
             activeKeys = activeKeys.filter(k => 
-                ['studentNumber', 'studentName', 'level', 'totalScore', 'sequence'].includes(k) || 
+                ['studentNumber', 'studentName', 'level', 'memorizedJuzsCount', 'totalScore', 'sequence'].includes(k) || 
                 summaryTestKeys.includes(k)
             );
         }
@@ -457,11 +464,17 @@ interface SummaryRow {
         }
     }, [filteredData.length, onFilteredCountChange]);
 
+    const lastPublishedSummarySigRef = useRef<string>('');
+    const setTestsSummaryFilteredDataFn = globalContext?.setTestsSummaryFilteredData;
+
     useEffect(() => {
-        if (globalContext?.setTestsSummaryFilteredData) {
-            globalContext.setTestsSummaryFilteredData(filteredData);
+        if (!setTestsSummaryFilteredDataFn) return;
+        const sig = filteredData.map(r => `${r.id}:${r.rank ?? ''}:${r.studentName ?? ''}`).join('|');
+        if (sig !== lastPublishedSummarySigRef.current) {
+            lastPublishedSummarySigRef.current = sig;
+            setTestsSummaryFilteredDataFn(filteredData);
         }
-    }, [filteredData, globalContext?.setTestsSummaryFilteredData]);
+    }, [filteredData, setTestsSummaryFilteredDataFn]);
 
     return (
         <>
@@ -907,24 +920,24 @@ interface SummaryRow {
 export const TestsReportTable: React.FC = () => {
   const context = useContext(AppContext);
 
-  const evaluations = context?.evaluations || [];
-  const students = context?.students || [];
-  const halaqas = context?.halaqas || [];
-  const users = context?.users || [];
+  const evaluations = context?.evaluations || EMPTY_ARRAY;
+  const students = context?.students || EMPTY_ARRAY;
+  const halaqas = context?.halaqas || EMPTY_ARRAY;
+  const users = context?.users || EMPTY_ARRAY;
   const updateEvaluation = context?.updateEvaluation;
   const addEvaluation = context?.addEvaluation;
   const deleteEvaluation = context?.deleteEvaluation;
   const showToast = context?.showToast;
   const hijriAdjustments = context?.hijriAdjustments;
   const currentUser = context?.currentUser;
-  const colorMap = context?.colorMap || {};
-  const setColorMap = context?.setColorMap || (() => {});
+  const colorMap = context?.colorMap || EMPTY_RECORD;
+  const setColorMap = context?.setColorMap || NOOP;
   const saveColors = context?.saveColors || false;
-  const setSaveColors = context?.setSaveColors || (() => {});
+  const setSaveColors = context?.setSaveColors || NOOP;
   const contextRankColors = context?.rankColors;
-  const setContextRankColors = context?.setRankColors || (() => {});
-  const manualRanks = context?.manualRanks || {};
-  const setManualRanks = context?.setManualRanks || (() => {});
+  const setContextRankColors = context?.setRankColors || NOOP;
+  const manualRanks = context?.manualRanks || EMPTY_RECORD;
+  const setManualRanks = context?.setManualRanks || NOOP;
 
   const rankColors = contextRankColors && Object.keys(contextRankColors).length > 0 ? contextRankColors : defaultRankColors;
   const setRankColors = setContextRankColors;
@@ -938,7 +951,7 @@ export const TestsReportTable: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'detailed' | 'summary' | 'newStudents'>('detailed');
   const [summaryFilteredCount, setSummaryFilteredCount] = useState<number>(0);
 
-  const newStudentTests = context?.newStudentTests || [];
+  const newStudentTests = context?.newStudentTests || EMPTY_ARRAY;
   const newStudentPendingCount = useMemo(() => {
     return newStudentTests.filter(t => !t.status || t.status === 'pending').length;
   }, [newStudentTests]);
@@ -1057,13 +1070,23 @@ export const TestsReportTable: React.FC = () => {
     return map;
   }, [students, evaluations]);
 
+  const getTestDisplayName = useCallback((e: { testName?: string; weekNumber?: number }) => {
+    const trimmed = (e.testName || '').trim();
+    return trimmed || `أسبوع ${e.weekNumber ?? 1}`;
+  }, []);
+
+  const activeConfiguredTestName = (context?.testName || '').trim();
+
   const uniqueTestNames = useMemo(() => {
     const tests = new Set<string>();
     testEvaluations.forEach(e => {
-        tests.add(e.testName || `أسبوع ${e.weekNumber}`);
+        tests.add(getTestDisplayName(e));
     });
-    return Array.from(tests).sort();
-  }, [testEvaluations]);
+    if (activeConfiguredTestName) {
+        tests.add(activeConfiguredTestName);
+    }
+    return Array.from(tests).sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
+  }, [testEvaluations, activeConfiguredTestName, getTestDisplayName]);
 
   const processedSummaryData = useMemo(() => {
     const results = students.map(s => {
@@ -1089,7 +1112,7 @@ export const TestsReportTable: React.FC = () => {
         uniqueTestNames.forEach(testName => {
             const ev = testEvaluations.find(e => 
                 e.studentId === s.id && 
-                (e.testName === testName || (!e.testName && `أسبوع ${e.weekNumber}` === testName))
+                getTestDisplayName(e) === testName
             );
             
             if (ev) {
@@ -1112,7 +1135,7 @@ export const TestsReportTable: React.FC = () => {
     };
 
     return results; // Sorting happens in the matrix component now
-  }, [students, halaqas, testEvaluations, uniqueTestNames, studentProgressMap]);
+  }, [students, halaqas, testEvaluations, uniqueTestNames, studentProgressMap, getTestDisplayName]);
 
   const summaryHeaders = useMemo(() => [
     { key: 'sequence', label: '#' },
@@ -1125,18 +1148,29 @@ export const TestsReportTable: React.FC = () => {
   ], [uniqueTestNames]);
 
   
-  const maxWeekFound = useMemo(() => {
-    if (testEvaluations.length === 0) return 'all';
-    const weeks = testEvaluations.map(e => e.weekNumber);
-    return Math.max(...weeks).toString();
-  }, [testEvaluations]);
+  const latestTestNameFound = useMemo(() => {
+    if (testEvaluations.length === 0) {
+      return activeConfiguredTestName || 'all';
+    }
+    let latestEval = testEvaluations[0];
+    let latestOrder = Number(latestEval.updatedAt || latestEval.id || 0);
+    for (let i = 1; i < testEvaluations.length; i++) {
+      const ev = testEvaluations[i];
+      const order = Number(ev.updatedAt || ev.id || 0);
+      if (order >= latestOrder) {
+        latestOrder = order;
+        latestEval = ev;
+      }
+    }
+    return getTestDisplayName(latestEval);
+  }, [testEvaluations, activeConfiguredTestName, getTestDisplayName]);
 
   useEffect(() => {
-    if (!hasSetDefaultWeek && maxWeekFound !== 'all' && testEvaluations.length > 0) {
-        setSelectedWeeks([maxWeekFound]);
+    if (!hasSetDefaultWeek && latestTestNameFound !== 'all' && (testEvaluations.length > 0 || activeConfiguredTestName)) {
+        setSelectedWeeks([latestTestNameFound]);
         setHasSetDefaultWeek(true);
     }
-  }, [maxWeekFound, hasSetDefaultWeek, testEvaluations.length]);
+  }, [latestTestNameFound, hasSetDefaultWeek, testEvaluations.length, activeConfiguredTestName]);
 
   const allHeaders = useMemo(() => [
     { key: 'sequence', label: '#' },
@@ -1281,21 +1315,15 @@ export const TestsReportTable: React.FC = () => {
         numericScore: e.testTotalScore ?? 0,
         level: studentProgressMap.get(e.studentId)?.level || (student ? (normalizeStudentLevel(student.manualStudentLevel || student.manualLevel) || calculateStudentLevel(pagesData.totalCount)) : 'لم يحدد'),
         memorizedJuzsCount: studentProgressMap.get(e.studentId)?.memorizedJuzsCount ?? (pagesData.totalCount >= 20 ? Math.floor(pagesData.totalCount / 20) : 0),
-        studentProgress: studentProgressMap.get(e.studentId)
+        studentProgress: studentProgressMap.get(e.studentId),
+        displayTestName: getTestDisplayName(e),
       };
     });
-  }, [testEvaluations, students, halaqas, users, studentProgressMap]);
+  }, [testEvaluations, students, halaqas, users, studentProgressMap, getTestDisplayName]);
   
   const weekOptions = useMemo(() => {
-    const map = new Map<number, string>();
-    testEvaluations.forEach(e => {
-        if (!map.has(e.weekNumber)) {
-            map.set(e.weekNumber, e.testName || `أسبوع ${e.weekNumber}`);
-        }
-    });
-    const weeks = Array.from(new Map([...map.entries()].sort((a, b) => a[0] - b[0])).entries());
-    return weeks.map(([num, name]) => ({ id: String(num), name }));
-  }, [testEvaluations]);
+    return uniqueTestNames.map(name => ({ id: name, name }));
+  }, [uniqueTestNames]);
 
   const allWeeks = useMemo(() => ['all', ...weekOptions.map(w => w.id)], [weekOptions]);
   
@@ -1343,32 +1371,38 @@ export const TestsReportTable: React.FC = () => {
         items = [...processedEvaluationData];
     } else {
         items = [];
-        selectedWeeks.forEach(weekStr => {
-            const weekNum = parseInt(weekStr);
-            const weekItems = students.map(s => {
-                const ev = processedEvaluationData.find(e => Number(e.studentId) === Number(s.id) && e.weekNumber === weekNum);
-                if (ev) return ev;
+        selectedWeeks.forEach(selectedTestName => {
+            const testItems: any[] = [];
+            students.forEach(s => {
+                const matchingEvals = processedEvaluationData.filter(
+                    e => Number(e.studentId) === Number(s.id) && e.displayTestName === selectedTestName
+                );
+                if (matchingEvals.length > 0) {
+                    testItems.push(...matchingEvals);
+                    return;
+                }
                 const studentHalaqa = halaqas.find(h => Number(h.id) === Number(s.halaqaId));
                 const studentTeacher = users.find(u => Number(u.id) === Number(studentHalaqa?.teacherId));
                 const studentPages = getMemorizedPagesData(s, evaluations);
                 const sJuzsCount = studentPages.totalCount >= 20 ? Math.floor(studentPages.totalCount / 20) : 0;
                 const progress = studentProgressMap.get(s.id);
-                return { 
-                  id: `p-${s.id}-${weekNum}`, studentId: s.id, studentNumber: s.studentNumber ?? '—', studentName: s.name, 
+                testItems.push({ 
+                  id: `p-${s.id}-${selectedTestName}`, studentId: s.id, studentNumber: s.studentNumber ?? '—', studentName: s.name, 
                   isAlAmeen: s.isAlAmeen, isAlAmeenStr: s.isAlAmeen ? 'نعم' : 'لا', 
                   isFromIbri: s.isFromIbri !== false, isFromIbriStr: (s.isFromIbri !== false) ? 'نعم' : 'لا',
                   halaqaId: s.halaqaId, teacherId: studentHalaqa?.teacherId, 
                   studentOriginalHalaqaId: Number(s.halaqaId),
                   studentOriginalHalaqaName: studentHalaqa?.name || '-',
                   halaqaName: studentHalaqa?.name || '-', evaluatorName: studentTeacher?.name || '—',
-                  weekNumber: weekNum, evalStatus: NOT_TESTED, isGuestEvaluation: false, evaluationDate: '—',
+                  weekNumber: selectedTestName, testName: selectedTestName, displayTestName: selectedTestName,
+                  evalStatus: NOT_TESTED, isGuestEvaluation: false, evaluationDate: '—',
                   surahs: [], testFathErrors: '-', testTashkeelErrors: '-', testTajweedErrors: '-', testPassageChanges: '-', testTotalScore: '-',
                   level: progress?.level || (normalizeStudentLevel(s.manualStudentLevel || s.manualLevel) || calculateStudentLevel(studentPages.totalCount)),
                   memorizedJuzsCount: progress?.memorizedJuzsCount ?? sJuzsCount,
                   studentProgress: progress
-                };
+                });
             });
-            items.push(...weekItems);
+            items.push(...testItems);
         });
     }
 
@@ -1427,6 +1461,16 @@ export const TestsReportTable: React.FC = () => {
             return compareReportRows(a, b, 'studentNumber', 'ascending');
         }
 
+        if (sortConfig.key === 'weekNumber') {
+            const nameA = a.displayTestName || a.testName || '';
+            const nameB = b.displayTestName || b.testName || '';
+            const cmp = String(nameA).localeCompare(String(nameB), 'ar', { numeric: true });
+            if (cmp !== 0) {
+                return sortConfig.direction === 'ascending' ? cmp : -cmp;
+            }
+            return compareReportRows(a, b, 'studentNumber', 'ascending');
+        }
+
         const diff = compareReportRows(a, b, sortConfig.key, sortConfig.direction);
         if (diff !== 0) {
             return diff;
@@ -1454,6 +1498,13 @@ export const TestsReportTable: React.FC = () => {
     }));
   }, [processedEvaluationData, students, halaqas, users, selectedWeeks, studentNumberFilter, selectedStudentIds, selectedHalaqaIds, selectedTeacherIds, selectedEvalStatus, selectedLevels, selectedAlAmeen, selectedFromIbri, detailedScoreFilter, sortConfig, selectedColumnKeys]);
 
+  const detailedExportRows = useMemo(() => {
+    return sortedAndFilteredData.map(item => ({
+      ...item,
+      weekNumber: item.displayTestName || item.testName || (item.weekNumber ? `أسبوع ${item.weekNumber}` : '—'),
+    }));
+  }, [sortedAndFilteredData]);
+
   const exportHeaderInfo = useMemo(() => {
     const isAllWeeks = selectedWeeks.includes('all') || selectedWeeks.length === 0;
     
@@ -1464,16 +1515,15 @@ export const TestsReportTable: React.FC = () => {
         title = "تقرير جميع الاختبارات";
         fileName = "تقرير_الاختبارات_الشامل";
     } else if (selectedWeeks.length === 1) {
-        const weekOption = weekOptions.find(w => w.id === selectedWeeks[0]);
-        const testDisplayName = weekOption ? weekOption.name : `أسبوع ${selectedWeeks[0]}`;
-        title = `تقرير الأسبوع (${testDisplayName})`;
-        fileName = `تقرير_الأسبوع_${testDisplayName.replace(/\s+/g, '_')}`;
+        const testDisplayName = selectedWeeks[0];
+        title = `تقرير الاختبار (${testDisplayName})`;
+        fileName = `تقرير_الاختبار_${testDisplayName.replace(/\s+/g, '_')}`;
     } else if (selectedWeeks.length === 2) {
-        title = `تقرير الأسبوعين (${selectedWeeks[0]}، ${selectedWeeks[1]})`;
-        fileName = `تقرير_الأسبوعين_${selectedWeeks[0]}_${selectedWeeks[1]}`;
+        title = `تقرير الاختبارين (${selectedWeeks[0]}، ${selectedWeeks[1]})`;
+        fileName = `تقرير_الاختبارين_${selectedWeeks.map(n => n.replace(/\s+/g, '_')).join('_')}`;
     } else {
-        title = `تقرير اختبارات الأسابيع (${selectedWeeks.join('، ')})`;
-        fileName = `تقرير_اختبارات_أسابيع_${selectedWeeks.join('_')}`;
+        title = `تقرير الاختبارات (${selectedWeeks.join('، ')})`;
+        fileName = `تقرير_الاختبارات_${selectedWeeks.length}_اختبارات`;
     }
 
     const filters = [];
@@ -1489,7 +1539,7 @@ export const TestsReportTable: React.FC = () => {
     }
     
     return { title, subtitle: filters.length > 0 ? filters.join(' | ') : undefined, fileName };
-  }, [selectedWeeks, selectedStudentIds, selectedHalaqaIds, selectedTeacherIds, selectedEvalStatus, selectedLevels, detailedScoreFilter, weekOptions, evaluationStatusOptions]);
+  }, [selectedWeeks, selectedStudentIds, selectedHalaqaIds, selectedTeacherIds, selectedEvalStatus, selectedLevels, detailedScoreFilter, evaluationStatusOptions]);
 
   const dynamicHeaders = useMemo(() => {
     const headersMap = new Map(allHeaders.map(h => [h.key, h]));
@@ -1528,7 +1578,7 @@ export const TestsReportTable: React.FC = () => {
   const handleUpdateScore = (studentId: number, testName: string, newScore: number | null) => {
     const evaluation = testEvaluations.find(e => 
         (e.studentId === studentId) && 
-        (e.testName === testName || (!e.testName && `أسبوع ${e.weekNumber}` === testName))
+        getTestDisplayName(e) === testName
     );
     
     if (evaluation) {
@@ -1736,7 +1786,7 @@ export const TestsReportTable: React.FC = () => {
               </button>
               <button 
                 type="button"
-                onClick={() => exportToPdf(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors)} 
+                onClick={() => exportToPdf(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors)} 
                 className="px-2.5 sm:px-3 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-xs active:scale-95 flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap"
                 title="طباعة وتصدير ملف PDF"
               >
@@ -1745,7 +1795,7 @@ export const TestsReportTable: React.FC = () => {
               </button>
               <button 
                 type="button"
-                onClick={() => sharePdfDirectly(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors, "landscape")} 
+                onClick={() => sharePdfDirectly(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors, "landscape")} 
                 className="px-2.5 sm:px-3 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs active:scale-95 flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap"
                 title="مشاركة تقرير PDF"
               >
@@ -1754,7 +1804,7 @@ export const TestsReportTable: React.FC = () => {
               </button>
               <button 
                 type="button"
-                onClick={() => shareHtmlViaWhatsApp(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors)} 
+                onClick={() => shareHtmlViaWhatsApp(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors)} 
                 className="px-2.5 sm:px-3 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-xs active:scale-95 flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap"
                 title="مشاركة تقرير تفاعلي (HTML) يتيح البحث وتصفية الطلاب في الهاتف"
               >
@@ -2007,7 +2057,7 @@ export const TestsReportTable: React.FC = () => {
                             </div>
                           );
                         } else if (h.key === 'weekNumber') {
-                          cellContent = item.testName || `أسبوع ${item.weekNumber}`;
+                          cellContent = item.displayTestName || item.testName || (item.weekNumber ? `أسبوع ${item.weekNumber}` : '—');
                         } else {
                           cellContent = renderCell(item[h.key], h.type);
                         }
@@ -2066,18 +2116,18 @@ export const TestsReportTable: React.FC = () => {
         onClose={() => setIsDetailedWordModalOpen(false)}
         onExport={(orientation, action) => {
           if (action === 'share-pdf') {
-            sharePdfDirectly(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors, orientation);
+            sharePdfDirectly(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors, orientation);
           } else if (action === 'pdf') {
-            exportToPdf(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors);
+            exportToPdf(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, exportHeaderInfo.subtitle, hijriAdjustments, colorMap, rankColors);
           } else {
-            exportToWord(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, hijriAdjustments, colorMap, rankColors, orientation, action);
+            exportToWord(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, hijriAdjustments, colorMap, rankColors, orientation, action);
           }
         }}
       />
       <ExcelExportModal
         isOpen={isDetailedExcelModalOpen}
         onClose={() => setIsDetailedExcelModalOpen(false)}
-        onExport={(orientation, action) => exportToExcel(dynamicHeaders, sortedAndFilteredData, exportHeaderInfo.fileName, exportHeaderInfo.title, hijriAdjustments, colorMap, rankColors, orientation, action)}
+        onExport={(orientation, action) => exportToExcel(dynamicHeaders, detailedExportRows, exportHeaderInfo.fileName, exportHeaderInfo.title, hijriAdjustments, colorMap, rankColors, orientation, action)}
       />
 
       {showRankColorsModal && (

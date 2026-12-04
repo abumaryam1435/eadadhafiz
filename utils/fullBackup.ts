@@ -461,7 +461,7 @@ export const exportFullBackup = (data: FullBackupData, fileName: string) => {
   addSetting("rankColors", localStorage.getItem("testReportRankColors"));
   addSetting(
     "certificateConfig",
-    localStorage.getItem("simpleCertificateConfig"),
+    data.certificateConfig ? JSON.stringify(data.certificateConfig) : localStorage.getItem("simpleCertificateConfig"),
   );
 
   const wsSettings = XLSX.utils.aoa_to_sheet([

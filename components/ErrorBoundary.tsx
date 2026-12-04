@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RotateCcw, Home } from 'lucide-react';
+import { isQuotaExceededError, reclaimLocalStorageSpace } from '../utils/storage';
 
 interface Props {
   children: ReactNode;
@@ -27,9 +28,15 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an unhandled error:', error, errorInfo);
+    if (isQuotaExceededError(error)) {
+      reclaimLocalStorageSpace(undefined, true);
+    }
   }
 
   private handleReset = () => {
+    if (this.state.error && isQuotaExceededError(this.state.error)) {
+      reclaimLocalStorageSpace(undefined, true);
+    }
     this.setState({ hasError: false, error: null });
     if (this.props.onReset) {
       this.props.onReset();

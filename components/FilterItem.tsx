@@ -59,17 +59,23 @@ export const FilterItem: React.FC<FilterItemProps> = ({
     }
   };
 
-  // تفريغ نص البحث تلقائياً عند فتح القائمة المنسدلة
+  const setSearchRef = useRef(setSearch);
+  setSearchRef.current = setSearch;
+
+  const setOpenDropdownRef = useRef(setOpenDropdown);
+  setOpenDropdownRef.current = setOpenDropdown;
+
+  // تفريغ نص البحث تلقائياً عند فتح القائمة المنسدلة (مرة واحدة فقط عند الفتح)
   useEffect(() => {
     if (isOpen) {
-      setSearch('');
+      setSearchRef.current('');
     }
-  }, [isOpen, setSearch]);
+  }, [isOpen]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpenDropdown(null);
+        setOpenDropdownRef.current(null);
       }
     };
     if (isOpen) {
@@ -78,7 +84,7 @@ export const FilterItem: React.FC<FilterItemProps> = ({
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isOpen, setOpenDropdown]);
+  }, [isOpen]);
 
   const handleInputFocus = (e: React.FocusEvent<HTMLInputElement>) => {
     if (window.innerWidth < 768) {

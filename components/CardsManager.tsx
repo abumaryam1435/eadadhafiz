@@ -10,6 +10,7 @@ import { getMemorizedPagesData, getCompletedJuzs } from '../utils/pageUtils';
 import { shareCardsListHtml, shareInteractiveCardsHtml, InteractiveCardItem } from '../utils/exportHtml';
 import { RotateCcw, CreditCard, Users, Sparkles, Palette, Check, Printer, Download, Plus, Trash2, Layers, Hash, Eye, EyeOff, Globe } from 'lucide-react';
 import { compareStudentsByNumber } from '../utils/reportSortUtils';
+import { safeLocalStorage, CARD_CONFIG_KEY } from '../utils/storage';
 
 const hexToRgb = (hex: string): { r: number; g: number; b: number } | null => {
     let cleanHex = hex.replace('#', '');
@@ -743,6 +744,17 @@ export const CardsManager: React.FC = () => {
         initialConfig.studentNumberingMode = initialConfig.studentNumberingMode || 'halaqa_number';
         return initialConfig;
     });
+
+    useEffect(() => {
+        if (!config.templateImage) {
+            void safeLocalStorage.getLargeJson<CardConfig>(CARD_CONFIG_KEY).then((full) => {
+                if (full && full.templateImage) {
+                    setConfig(prev => (prev.templateImage ? prev : { ...prev, ...full, templateImage: full.templateImage }));
+                    setHasSavedCardConfig(true);
+                }
+            });
+        }
+    }, []);
 
     const [studentNumberingMode, setStudentNumberingMode] = useState<'halaqa_number' | 'halaqa_sequence' | 'stage_sequence'>(() => {
         if (cardConfig?.studentNumberingMode) {
@@ -2960,10 +2972,10 @@ export const CardsManager: React.FC = () => {
 
     const saveAsDefault = () => {
         const configToSave = { ...config, pdfGaps, pdfGapsExplicit: true, studentNumberingMode };
-        localStorage.setItem('simpleCardConfig', JSON.stringify(configToSave));
-        localStorage.setItem('cards_pdf_gaps', JSON.stringify(pdfGaps));
-        localStorage.setItem('cards_pdf_gaps_user_set', 'true');
-        localStorage.setItem('cards_student_numbering_mode', studentNumberingMode);
+        safeLocalStorage.setLargeJson(CARD_CONFIG_KEY, configToSave);
+        safeLocalStorage.setItem('cards_pdf_gaps', JSON.stringify(pdfGaps));
+        safeLocalStorage.setItem('cards_pdf_gaps_user_set', 'true');
+        safeLocalStorage.setItem('cards_student_numbering_mode', studentNumberingMode);
         setHasSavedCardConfig(true);
         if (setCardConfig) {
             setCardConfig(configToSave);
@@ -2975,10 +2987,10 @@ export const CardsManager: React.FC = () => {
     };
     
     const resetCardConfigToDefault = () => {
-        localStorage.removeItem('simpleCardConfig');
-        localStorage.removeItem('cards_pdf_gaps');
-        localStorage.removeItem('cards_pdf_gaps_user_set');
-        localStorage.removeItem('cards_student_numbering_mode');
+        safeLocalStorage.removeLargeJson(CARD_CONFIG_KEY);
+        safeLocalStorage.removeItem('cards_pdf_gaps');
+        safeLocalStorage.removeItem('cards_pdf_gaps_user_set');
+        safeLocalStorage.removeItem('cards_student_numbering_mode');
         setConfig(DEFAULT_CONFIG);
         setPdfGaps(false);
         setStudentNumberingMode('halaqa_number');

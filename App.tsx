@@ -25,6 +25,18 @@ import { getMemorizedPagesData } from './utils/pageUtils';
 import { exportFullBackup } from './utils/fullBackup';
 import { isTeacherFromOutside } from './utils/categoryUtils';
 import { compareStudentsByNumber } from './utils/reportSortUtils';
+import {
+  safeLocalStorage,
+  installSafeStorageGuard,
+  idbGetItem,
+  idbSetItem,
+  idbRemoveItem,
+  SYNC_QUEUE_KEY,
+  CERTIFICATE_CONFIG_KEY,
+  CARD_CONFIG_KEY,
+} from './utils/storage';
+
+installSafeStorageGuard();
 
 export const getParentPhoneFromUrl = (): string | null => {
   if (typeof window === 'undefined') return null;
@@ -527,10 +539,12 @@ const App: React.FC = () => {
   });
   const [pendingSyncLogoutModalOpen, setPendingSyncLogoutModalOpen] = useState(false);
   const isSyncingRef = useRef(false);
+  const firebaseDataSyncedRef = useRef(false);
+  const firebaseConfigSyncedRef = useRef(false);
 
   const readSyncQueueFromStorage = useCallback((): any[] => {
     try {
-      const queueStr = localStorage.getItem('halaqaSyncQueue');
+      const queueStr = safeLocalStorage.getItem(SYNC_QUEUE_KEY);
       const parsed = queueStr ? JSON.parse(queueStr) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -541,15 +555,34 @@ const App: React.FC = () => {
   const persistSyncQueue = useCallback((queue: any[]) => {
     try {
       if (queue.length === 0) {
-        localStorage.removeItem('halaqaSyncQueue');
+        safeLocalStorage.removeItem(SYNC_QUEUE_KEY);
+        void idbRemoveItem(SYNC_QUEUE_KEY);
       } else {
-        localStorage.setItem('halaqaSyncQueue', JSON.stringify(queue));
+        safeLocalStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue));
+        void idbSetItem(SYNC_QUEUE_KEY, queue);
       }
     } catch (e) {
       console.error('Failed to persist sync queue:', e);
     }
     setSyncQueue(queue);
   }, []);
+
+  // Recover any offline sync queue items backed up in IndexedDB if localStorage was cleared
+  useEffect(() => {
+    const existingLocal = readSyncQueueFromStorage();
+    if (existingLocal.length === 0) {
+      void idbGetItem<any[]>(SYNC_QUEUE_KEY).then((idbQueue) => {
+        if (Array.isArray(idbQueue) && idbQueue.length > 0 && readSyncQueueFromStorage().length === 0) {
+          const normalized = idbQueue.map(item =>
+            item && typeof item === 'object'
+              ? { ...item, inFlight: false, wasOffline: item.silent ? false : true }
+              : item
+          );
+          persistSyncQueue(normalized);
+        }
+      });
+    }
+  }, [readSyncQueueFromStorage, persistSyncQueue]);
 
   const removeQueueItemById = useCallback((queueId: string) => {
     const current = readSyncQueueFromStorage();
@@ -873,6 +906,68 @@ const App: React.FC = () => {
     } else {
       setFirebaseConfigState(HARDCODED_FIREBASE_CONFIG);
     }
+
+    // Hydrate full snapshot & large image assets (logo, certificate/card templates) from IndexedDB
+    // without overwriting fresher Firebase cloud data
+    if (!(window as any).embeddedAppData) {
+      try {
+        const [idbSnapshot, idbCertConfig, idbCardConfig] = await Promise.all([
+          safeLocalStorage.getLargeJson<FullBackupData>(LOCAL_STORAGE_DATA_KEY),
+          safeLocalStorage.getLargeJson<any>(CERTIFICATE_CONFIG_KEY),
+          safeLocalStorage.getLargeJson<any>(CARD_CONFIG_KEY),
+        ]);
+
+        if (idbSnapshot) {
+          if (!loadedConfig && !firebaseDataSyncedRef.current) {
+            setData(prev => ({
+              users: idbSnapshot.users || prev.users || INITIAL_USERS,
+              halaqas: idbSnapshot.halaqas || prev.halaqas || [],
+              sardHalaqas: idbSnapshot.sardHalaqas || prev.sardHalaqas || [],
+              ilmiyyaHalaqas: idbSnapshot.ilmiyyaHalaqas || prev.ilmiyyaHalaqas || [],
+              students: assignMissingStudentNumbers(idbSnapshot.students || prev.students || [], idbSnapshot.halaqas || prev.halaqas).updated,
+              evaluations: idbSnapshot.evaluations || prev.evaluations || [],
+              sardEvaluations: idbSnapshot.sardEvaluations || prev.sardEvaluations || [],
+              ilmiyyaAttendances: idbSnapshot.ilmiyyaAttendances || prev.ilmiyyaAttendances || [],
+              maghribAttendances: idbSnapshot.maghribAttendances || prev.maghribAttendances || [],
+              suggestions: idbSnapshot.suggestions || prev.suggestions || [],
+              studentBehaviors: idbSnapshot.studentBehaviors || prev.studentBehaviors || [],
+              matns: idbSnapshot.matns || prev.matns || [],
+              newStudentTests: idbSnapshot.newStudentTests || prev.newStudentTests || [],
+            }));
+          }
+          if (!firebaseConfigSyncedRef.current) {
+            if (idbSnapshot.customLogo) {
+              setCustomLogoState(prev => prev || idbSnapshot.customLogo || null);
+            }
+            if (!loadedConfig) {
+              if (idbSnapshot.appName) setAppNameState(idbSnapshot.appName);
+              if (idbSnapshot.supervisorPassword) setSupervisorPasswordState(idbSnapshot.supervisorPassword);
+              if (idbSnapshot.maghribPassword) setMaghribPasswordState(idbSnapshot.maghribPassword);
+              if (idbSnapshot.teacherIbriPassword) setTeacherIbriPasswordState(idbSnapshot.teacherIbriPassword);
+              if (idbSnapshot.teacherOutsidePassword) setTeacherOutsidePasswordState(idbSnapshot.teacherOutsidePassword);
+              if (idbSnapshot.hijriAdjustments) setHijriAdjustmentsState(idbSnapshot.hijriAdjustments);
+              if (idbSnapshot.isTestActive !== undefined) setIsTestActiveState(idbSnapshot.isTestActive);
+              if (idbSnapshot.testScore !== undefined) setTestScoreState(idbSnapshot.testScore);
+              if (idbSnapshot.testName !== undefined) setTestNameState(idbSnapshot.testName);
+              if (idbSnapshot.parentReportsEnabled !== undefined) setParentReportsEnabledState(idbSnapshot.parentReportsEnabled);
+            }
+          }
+        }
+
+        if (!firebaseConfigSyncedRef.current) {
+          const fullCert = idbCertConfig || idbSnapshot?.certificateConfig;
+          if (fullCert) {
+            setCertificateConfigState((prev: any) => (prev && prev.templateImage ? prev : fullCert));
+          }
+          const fullCard = idbCardConfig || idbSnapshot?.cardConfig;
+          if (fullCard) {
+            setCardConfigState((prev: any) => (prev && prev.templateImage ? prev : fullCard));
+          }
+        }
+      } catch (e) {
+        console.warn('IndexedDB hydration skipped:', e);
+      }
+    }
   }, []);
 
   useEffect(() => { loadData(); }, [loadData]);
@@ -891,26 +986,29 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!isLoading) {
-        const dataToSave: FullBackupData = {
-            users: data.users, halaqas: data.halaqas, sardHalaqas: data.sardHalaqas, students: data.students, evaluations: data.evaluations, sardEvaluations: data.sardEvaluations, maghribAttendances: data.maghribAttendances, suggestions: data.suggestions, studentBehaviors: data.studentBehaviors, matns: data.matns, newStudentTests: data.newStudentTests || [],
-            customLogo, supervisorPassword, maghribPassword, teacherIbriPassword, teacherOutsidePassword, appName, hijriAdjustments,
-            colorMap, saveColors, rankColors, manualRanks, certificateConfig, cardConfig,
-            isTestActive: isTestActiveState, testScore: testScoreState, testName: testNameState,
-            testDeductions: testDeductionsState,
-            isNewStudentTestActive: isNewStudentTestActiveState,
-            newStudentTestScore: newStudentTestScoreState,
-            newStudentPassingRate: newStudentPassingRateState,
-            newStudentTestDeductions: newStudentTestDeductionsState,
-            allowTeacherEditOldMemorized: allowTeacherEditOldMemorizedState,
-            allowTeacherEditSevenCastlesPlan: allowTeacherEditSevenCastlesPlanState,
-            showAmeerToTeachers: showAmeerToTeachersState,
-            reviewFeatureConfig: reviewFeatureConfigState,
-            parentReportsEnabled: parentReportsEnabledState,
-            isDistributable, isPublishedConnected, firebaseConfig: firebaseConfigState
-        };
-        localStorage.setItem(LOCAL_STORAGE_DATA_KEY, JSON.stringify(dataToSave));
-    }
+    if (isLoading) return;
+    const timer = window.setTimeout(() => {
+      const dataToSave: FullBackupData = {
+        users: data.users, halaqas: data.halaqas, sardHalaqas: data.sardHalaqas, students: data.students, evaluations: data.evaluations, sardEvaluations: data.sardEvaluations, maghribAttendances: data.maghribAttendances, suggestions: data.suggestions, studentBehaviors: data.studentBehaviors, matns: data.matns, newStudentTests: data.newStudentTests || [],
+        customLogo, supervisorPassword, maghribPassword, teacherIbriPassword, teacherOutsidePassword, appName, hijriAdjustments,
+        colorMap, saveColors, rankColors, manualRanks, certificateConfig, cardConfig,
+        isTestActive: isTestActiveState, testScore: testScoreState, testName: testNameState,
+        testDeductions: testDeductionsState,
+        isNewStudentTestActive: isNewStudentTestActiveState,
+        newStudentTestScore: newStudentTestScoreState,
+        newStudentPassingRate: newStudentPassingRateState,
+        newStudentTestDeductions: newStudentTestDeductionsState,
+        allowTeacherEditOldMemorized: allowTeacherEditOldMemorizedState,
+        allowTeacherEditSevenCastlesPlan: allowTeacherEditSevenCastlesPlanState,
+        showAmeerToTeachers: showAmeerToTeachersState,
+        reviewFeatureConfig: reviewFeatureConfigState,
+        parentReportsEnabled: parentReportsEnabledState,
+        isDistributable, isPublishedConnected, firebaseConfig: firebaseConfigState
+      };
+      // Persists full snapshot (including large logos/templates) in IndexedDB + compact copy in localStorage
+      safeLocalStorage.setLargeJson(LOCAL_STORAGE_DATA_KEY, dataToSave);
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [data, appName, customLogo, supervisorPassword, maghribPassword, teacherIbriPassword, teacherOutsidePassword, hijriAdjustments, colorMap, saveColors, rankColors, manualRanks, certificateConfig, cardConfig, isTestActiveState, testScoreState, testNameState, testDeductionsState, firebaseConfigState, isDistributable, isPublishedConnected, isLoading, allowTeacherEditOldMemorizedState, allowTeacherEditSevenCastlesPlanState, showAmeerToTeachersState, reviewFeatureConfigState, parentReportsEnabledState]);
 
   useEffect(() => {
@@ -942,6 +1040,7 @@ const App: React.FC = () => {
         db.ref('config').on('value', (snapshot: any) => {
           const val = snapshot.val();
           if (val) {
+            firebaseConfigSyncedRef.current = true;
             if(val.appName) setAppNameState(val.appName);
             if(val.customLogo !== undefined) setCustomLogoState(val.customLogo);
             if(val.supervisorPassword) setSupervisorPasswordState(val.supervisorPassword);
@@ -962,10 +1061,10 @@ const App: React.FC = () => {
             if(val.showAmeerToTeachers !== undefined) setShowAmeerToTeachersState(val.showAmeerToTeachers);
             if(val.reviewFeatureConfig !== undefined) setReviewFeatureConfigState(val.reviewFeatureConfig);
             if(val.lastUsedWeek !== undefined) setLastUsedWeekState(val.lastUsedWeek);
-            if(val.colorMap !== undefined) setColorMapState(val.colorMap);
-            if(val.saveColors !== undefined) setSaveColorsState(val.saveColors);
-            if(val.rankColors !== undefined) setRankColorsState(val.rankColors);
-            if(val.manualRanks !== undefined) setManualRanksState(val.manualRanks);
+            if(val.colorMap !== undefined) setColorMapState(val.colorMap || {});
+            if(val.saveColors !== undefined) setSaveColorsState(!!val.saveColors);
+            if(val.rankColors !== undefined) setRankColorsState(val.rankColors || {});
+            if(val.manualRanks !== undefined) setManualRanksState(val.manualRanks || {});
             if(val.certificateConfig !== undefined) setCertificateConfigState(val.certificateConfig);
             if(val.cardConfig !== undefined) setCardConfigState(val.cardConfig);
             if(val.parentReportsEnabled !== undefined) setParentReportsEnabledState(val.parentReportsEnabled);
@@ -985,6 +1084,7 @@ const App: React.FC = () => {
 
         const syncTable = (table: keyof typeof data, firebasePath: string) => {
             db.ref(firebasePath).on('value', (snapshot: any) => {
+                firebaseDataSyncedRef.current = true;
                 const val = snapshot.val();
                 let items: any[] = [];
                 if (val) {
@@ -2775,12 +2875,12 @@ const App: React.FC = () => {
     });
   }, [writeData]);
   const toggleDarkMode = useCallback(() => setDarkMode(prev => !prev), []);
-  const setColorMap = useCallback((map: Record<string, string>) => { setColorMapState(map); localStorage.setItem('testReportColorMap', JSON.stringify(map)); }, []);
-  const setSaveColors = useCallback((save: boolean) => { setSaveColorsState(save); localStorage.setItem('testReportSaveColors', JSON.stringify(save)); }, []);
-  const setRankColors = useCallback((colors: Record<string, string>) => { setRankColorsState(colors); localStorage.setItem('testReportRankColors', JSON.stringify(colors)); }, []);
-  const setManualRanks = useCallback((ranks: Record<string, number>) => { setManualRanksState(ranks); localStorage.setItem('testReportManualRanks', JSON.stringify(ranks)); }, []);
-  const setCertificateConfig = useCallback((config: any) => { setCertificateConfigState(config); localStorage.setItem('simpleCertificateConfig', JSON.stringify(config)); }, []);
-  const setCardConfig = useCallback((config: any) => { setCardConfigState(config); localStorage.setItem('simpleCardConfig', JSON.stringify(config)); }, []);
+  const setColorMap = useCallback((map: Record<string, string>) => { setColorMapState(map); safeLocalStorage.setItem('testReportColorMap', JSON.stringify(map)); }, []);
+  const setSaveColors = useCallback((save: boolean) => { setSaveColorsState(save); safeLocalStorage.setItem('testReportSaveColors', JSON.stringify(save)); }, []);
+  const setRankColors = useCallback((colors: Record<string, string>) => { setRankColorsState(colors); safeLocalStorage.setItem('testReportRankColors', JSON.stringify(colors)); }, []);
+  const setManualRanks = useCallback((ranks: Record<string, number>) => { setManualRanksState(ranks); safeLocalStorage.setItem('testReportManualRanks', JSON.stringify(ranks)); }, []);
+  const setCertificateConfig = useCallback((config: any) => { setCertificateConfigState(config); safeLocalStorage.setLargeJson(CERTIFICATE_CONFIG_KEY, config); }, []);
+  const setCardConfig = useCallback((config: any) => { setCardConfigState(config); safeLocalStorage.setLargeJson(CARD_CONFIG_KEY, config); }, []);
 
   const syncSettingsToCloud = useCallback(() => {
       writeData('config/colorMap', colorMap);
