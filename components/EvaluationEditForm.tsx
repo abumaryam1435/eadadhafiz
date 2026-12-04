@@ -1,9 +1,9 @@
 
-import React, { useState, useContext, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useContext, useMemo, useEffect, useRef, useCallback } from 'react';
 import Modal from './Modal';
 import { AppContext } from '../App';
 import { QURAN_SURAHS } from '../constants';
-import { AttendanceStatus, AbsenceReason, EvaluationType, PerformanceLevel, PeriodicReviewStatus, Evaluation, Student, Halaqa, UserRole } from '../types';
+import { AttendanceStatus, AbsenceReason, EvaluationType, PerformanceLevel, PeriodicReviewStatus, Evaluation, Student, Halaqa, UserRole, TestPassageGrade } from '../types';
 import { translationMap, toArabicDigits, formatRtlRange } from '../utils/exportWord';
 import { toEnglishDigits, parseSafeNumber, safeInputNumber } from '../utils/juzUtils';
 import MushafReaderModal from './MushafReaderModal';
@@ -24,7 +24,7 @@ import {
 } from '../utils/quranData';
 import { isSmartMatch } from '../utils/searchUtils';
 import { StudentProgressInfo } from './StudentProgressInfo';
-import { getCompletedJuzs } from '../utils/pageUtils';
+import { getCompletedJuzs, getStudentTestPassagesInfo } from '../utils/pageUtils';
 import { preloadMushafPages } from '../utils/mushafPreload';
 import { isReviewAllowedForStudent } from '../utils/reviewPermissions';
 import { calculateSardTotalErrors, calculateSardGrade, getSardGradeBadgeClass } from '../utils/sardUtils';
@@ -46,6 +46,44 @@ const mapOldPerformanceToNew = (oldPerf?: string): PerformanceLevel | undefined 
   if (oldPerf === 'good') return PerformanceLevel.THREE_ERRORS;
   if (oldPerf === 'did_not_memorize') return PerformanceLevel.MORE_THAN_FIVE_ERRORS;
   return undefined;
+};
+
+const roundTestScore = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+const computeTestPassageRawScore = (
+  grade: Pick<TestPassageGrade, 'fath' | 'tashkeel' | 'tajweed' | 'notMemorized'>,
+  passageMax: number,
+  fathDed: number,
+  tashkeelDed: number,
+  tajweedDed: number
+): number => {
+  if (grade.notMemorized) return 0;
+  const deduction =
+    (grade.fath || 0) * fathDed +
+    (grade.tashkeel || 0) * tashkeelDed +
+    (grade.tajweed || 0) * tajweedDed;
+  return Math.max(0, passageMax - deduction);
+};
+
+const createInitialTestPassageGrades = (
+  count: number,
+  passageMax: number
+): Record<number, TestPassageGrade> => {
+  const map: Record<number, TestPassageGrade> = {};
+  for (let i = 1; i <= count; i++) {
+    map[i] = {
+      passageNumber: i,
+      fath: 0,
+      tashkeel: 0,
+      tajweed: 0,
+      notMemorized: false,
+      completed: true,
+      score: roundTestScore(passageMax),
+      maxScore: roundTestScore(passageMax),
+    };
+  }
+  return map;
 };
 
 const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
@@ -251,9 +289,242 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
   const [step, setStep] = useState<'edit' | 'summary'>('edit');
   const [draftEvaluation, setDraftEvaluation] = useState<Evaluation | null>(null);
 
-  const [testFath, setTestFath] = useState<number>(Number(initialEvaluation.testFathErrors) || 0);
-  const [testTashkeel, setTestTashkeel] = useState<number>(Number(initialEvaluation.testTashkeelErrors) || 0);
-  const [testTajweed, setTestTajweed] = useState<number>(Number(initialEvaluation.testTajweedErrors) || 0);
+  const testDeductions = context?.testDeductions;
+  const fathDeduction = testDeductions?.fath ?? 1;
+  const tashkeelDeduction = testDeductions?.tashkeel ?? 1;
+  const tajweedDeduction = testDeductions?.tajweed ?? 0.5;
+  const effectiveTestMaxScore = useMemo(() => {
+    const raw = Number(initialEvaluation.testMaxScore ?? context?.testScore ?? 20);
+    return !isNaN(raw) && raw > 0 ? raw : 20;
+  }, [initialEvaluation.testMaxScore, context?.testScore]);
+
+  const testRequiredPassages = useMemo(() => {
+    if (!initialEvaluation.isTest) return 3;
+    if (Array.isArray(initialEvaluation.testPassagesDetails) && initialEvaluation.testPassagesDetails.length > 0) {
+      return initialEvaluation.testPassagesDetails.length;
+    }
+    return getStudentTestPassagesInfo(currentStudent, context?.evaluations || []).requiredPassages || 3;
+  }, [initialEvaluation.isTest, initialEvaluation.testPassagesDetails, currentStudent, context?.evaluations]);
+
+  const testPassageMaxScore = effectiveTestMaxScore / Math.max(1, testRequiredPassages);
+
+  const [activeTestPassageNumber, setActiveTestPassageNumber] = useState<number>(1);
+  const [testPassageGrades, setTestPassageGrades] = useState<Record<number, TestPassageGrade>>(() => {
+    if (!initialEvaluation.isTest) {
+      return createInitialTestPassageGrades(3, 20 / 3);
+    }
+    const maxScore = Number(initialEvaluation.testMaxScore ?? context?.testScore ?? 20) || 20;
+    const reqCount =
+      Array.isArray(initialEvaluation.testPassagesDetails) && initialEvaluation.testPassagesDetails.length > 0
+        ? initialEvaluation.testPassagesDetails.length
+        : getStudentTestPassagesInfo(currentStudent, context?.evaluations || []).requiredPassages || 3;
+    const perPassageMax = maxScore / Math.max(1, reqCount);
+    const fDed = context?.testDeductions?.fath ?? 1;
+    const tsDed = context?.testDeductions?.tashkeel ?? 1;
+    const tjDed = context?.testDeductions?.tajweed ?? 0.5;
+
+    if (Array.isArray(initialEvaluation.testPassagesDetails) && initialEvaluation.testPassagesDetails.length > 0) {
+      const restored: Record<number, TestPassageGrade> = {};
+      initialEvaluation.testPassagesDetails.forEach((detail, idx) => {
+        const pNum = detail.passageNumber || idx + 1;
+        restored[pNum] = {
+          passageNumber: pNum,
+          fath: Number(detail.fath) || 0,
+          tashkeel: Number(detail.tashkeel) || 0,
+          tajweed: Number(detail.tajweed) || 0,
+          notMemorized: Boolean(detail.notMemorized),
+          completed: detail.completed !== undefined ? Boolean(detail.completed) : true,
+          score: roundTestScore(
+            computeTestPassageRawScore(detail, perPassageMax, fDed, tsDed, tjDed)
+          ),
+          maxScore: roundTestScore(perPassageMax),
+        };
+      });
+      return restored;
+    }
+
+    // استعادة تقييم اختبار قديم (قبل حفظ تفصيل المقاطع) مع توزيع الأخطاء و"غير حافظ" على المقاطع
+    const restored = createInitialTestPassageGrades(reqCount, perPassageMax);
+    let remNotMem = Math.min(reqCount, Number(initialEvaluation.testPassageChanges) || 0);
+    for (let i = reqCount; i >= 1 && remNotMem > 0; i--) {
+      restored[i].notMemorized = true;
+      restored[i].completed = true;
+      restored[i].score = 0;
+      remNotMem--;
+    }
+    let remFath = Number(initialEvaluation.testFathErrors) || 0;
+    let remTashkeel = Number(initialEvaluation.testTashkeelErrors) || 0;
+    let remTajweed = Number(initialEvaluation.testTajweedErrors) || 0;
+
+    for (let i = 1; i <= reqCount; i++) {
+      restored[i].completed = true;
+      if (restored[i].notMemorized) continue;
+      let budget = perPassageMax;
+      while (remFath > 0 && budget > 1e-9) {
+        restored[i].fath += 1;
+        remFath -= 1;
+        budget -= fDed;
+      }
+      while (remTashkeel > 0 && budget > 1e-9) {
+        restored[i].tashkeel += 1;
+        remTashkeel -= 1;
+        budget -= tsDed;
+      }
+      while (remTajweed > 0 && budget > 1e-9) {
+        restored[i].tajweed += 1;
+        remTajweed -= 1;
+        budget -= tjDed;
+      }
+      restored[i].score = roundTestScore(Math.max(0, budget));
+    }
+    return restored;
+  });
+
+  const getTestPassageGrade = useCallback(
+    (pNum: number): TestPassageGrade => {
+      const existing = testPassageGrades[pNum];
+      if (existing) return existing;
+      return {
+        passageNumber: pNum,
+        fath: 0,
+        tashkeel: 0,
+        tajweed: 0,
+        notMemorized: false,
+        completed: true,
+        score: roundTestScore(testPassageMaxScore),
+        maxScore: roundTestScore(testPassageMaxScore),
+      };
+    },
+    [testPassageGrades, testPassageMaxScore]
+  );
+
+  const testPassageScoresMap = useMemo(() => {
+    const map: Record<number, number> = {};
+    for (let i = 1; i <= testRequiredPassages; i++) {
+      const g = getTestPassageGrade(i);
+      map[i] = computeTestPassageRawScore(
+        g,
+        testPassageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+    }
+    return map;
+  }, [testRequiredPassages, getTestPassageGrade, testPassageMaxScore, fathDeduction, tashkeelDeduction, tajweedDeduction]);
+
+  const {
+    totalTestFath,
+    totalTestTashkeel,
+    totalTestTajweed,
+    totalTestNotMemorized,
+    currentTestScore,
+  } = useMemo(() => {
+    let f = 0;
+    let ts = 0;
+    let tj = 0;
+    let nm = 0;
+    let rawSum = 0;
+    for (let i = 1; i <= testRequiredPassages; i++) {
+      const g = getTestPassageGrade(i);
+      f += g.fath || 0;
+      ts += g.tashkeel || 0;
+      tj += g.tajweed || 0;
+      if (g.notMemorized) nm += 1;
+      rawSum += testPassageScoresMap[i] ?? testPassageMaxScore;
+    }
+    return {
+      totalTestFath: f,
+      totalTestTashkeel: ts,
+      totalTestTajweed: tj,
+      totalTestNotMemorized: nm,
+      currentTestScore: Math.max(0, roundTestScore(rawSum)),
+    };
+  }, [testRequiredPassages, getTestPassageGrade, testPassageScoresMap, testPassageMaxScore]);
+
+  const activeTestPassageGrade = getTestPassageGrade(activeTestPassageNumber);
+  const activeTestPassageRawScore = testPassageScoresMap[activeTestPassageNumber] ?? testPassageMaxScore;
+  const activeTestPassageScore = roundTestScore(activeTestPassageRawScore);
+  const activeTestPassageExhausted = activeTestPassageGrade.notMemorized || activeTestPassageRawScore <= 1e-9;
+
+  const updateActiveTestPassageError = useCallback(
+    (field: 'fath' | 'tashkeel' | 'tajweed', valOrUpdater: number | ((prev: number) => number)) => {
+      const pNum = activeTestPassageNumber;
+      const cur = getTestPassageGrade(pNum);
+      if (cur.notMemorized) return;
+
+      const prevVal = cur[field] || 0;
+      const computedNext = typeof valOrUpdater === 'function' ? valOrUpdater(prevVal) : valOrUpdater;
+      const nextVal = Math.max(0, Number(computedNext) || 0);
+
+      const curRawScore = computeTestPassageRawScore(
+        cur,
+        testPassageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+      if (nextVal > prevVal && curRawScore <= 1e-9) {
+        return;
+      }
+
+      const updated: TestPassageGrade = {
+        ...cur,
+        [field]: nextVal,
+        completed: true,
+      };
+      const newRawScore = computeTestPassageRawScore(
+        updated,
+        testPassageMaxScore,
+        fathDeduction,
+        tashkeelDeduction,
+        tajweedDeduction
+      );
+      updated.score = roundTestScore(newRawScore);
+      updated.maxScore = roundTestScore(testPassageMaxScore);
+
+      setTestPassageGrades(prev => ({
+        ...prev,
+        [pNum]: updated,
+      }));
+    },
+    [activeTestPassageNumber, getTestPassageGrade, testPassageMaxScore, fathDeduction, tashkeelDeduction, tajweedDeduction]
+  );
+
+  const handleToggleEditPassageNotMemorized = useCallback(
+    (pNum: number) => {
+      const cur = getTestPassageGrade(pNum);
+      const nextNotMem = !cur.notMemorized;
+      setTestPassageGrades(prev => ({
+        ...prev,
+        [pNum]: {
+          ...cur,
+          fath: nextNotMem ? 0 : cur.fath,
+          tashkeel: nextNotMem ? 0 : cur.tashkeel,
+          tajweed: nextNotMem ? 0 : cur.tajweed,
+          notMemorized: nextNotMem,
+          completed: true,
+          score: nextNotMem ? 0 : roundTestScore(testPassageMaxScore),
+          maxScore: roundTestScore(testPassageMaxScore),
+        },
+      }));
+    },
+    [getTestPassageGrade, testPassageMaxScore]
+  );
+
+  const setActiveTestFath = useCallback(
+    (val: number | ((prev: number) => number)) => updateActiveTestPassageError('fath', val),
+    [updateActiveTestPassageError]
+  );
+  const setActiveTestTashkeel = useCallback(
+    (val: number | ((prev: number) => number)) => updateActiveTestPassageError('tashkeel', val),
+    [updateActiveTestPassageError]
+  );
+  const setActiveTestTajweed = useCallback(
+    (val: number | ((prev: number) => number)) => updateActiveTestPassageError('tajweed', val),
+    [updateActiveTestPassageError]
+  );
+
   const [evalFath, setEvalFath] = useState<number>(Number(initialEvaluation.evalFathErrors) || 0);
   const [evalTashkeel, setEvalTashkeel] = useState<number>(Number(initialEvaluation.evalTashkeelErrors) || 0);
   const [evalTajweed, setEvalTajweed] = useState<number>(Number(initialEvaluation.evalTajweedErrors) || 0);
@@ -542,9 +813,22 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
     const reviewScore = (isReview && initialEvaluation.subject !== 'mutoon') ? Math.max(0, 100 - (fFath * 1 + fTashkeel * 1 + fTajweed * 0.5)) : undefined;
     const sardGradeVal = isSard ? calculateSardGrade(calculateSardTotalErrors(fFath, fTashkeel, fTajweed)) : undefined;
 
-    const tFath = Number(testFath) || 0;
-    const tTashkeel = Number(testTashkeel) || 0;
-    const tTajweed = Number(testTajweed) || 0;
+    const testPassagesDetailsList: TestPassageGrade[] | undefined = initialEvaluation.isTest
+      ? Array.from({ length: testRequiredPassages }, (_, i) => {
+          const pNum = i + 1;
+          const g = getTestPassageGrade(pNum);
+          return {
+            passageNumber: pNum,
+            fath: g.fath || 0,
+            tashkeel: g.tashkeel || 0,
+            tajweed: g.tajweed || 0,
+            notMemorized: Boolean(g.notMemorized),
+            completed: true,
+            score: roundTestScore(testPassageScoresMap[pNum] ?? testPassageMaxScore),
+            maxScore: roundTestScore(testPassageMaxScore),
+          };
+        })
+      : undefined;
 
     const updated: any = {
       ...initialEvaluation,
@@ -567,11 +851,13 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
       evalFathErrors: !initialEvaluation.isTest ? fFath : undefined,
       evalTashkeelErrors: !initialEvaluation.isTest ? fTashkeel : undefined,
       evalTajweedErrors: !initialEvaluation.isTest ? fTajweed : undefined,
-      testFathErrors: initialEvaluation.isTest ? tFath : undefined,
-      testTashkeelErrors: initialEvaluation.isTest ? tTashkeel : undefined,
-      testTajweedErrors: initialEvaluation.isTest ? tTajweed : undefined,
-      testTotalScore: initialEvaluation.isTest ? Math.max(0, (Number(initialEvaluation.testMaxScore) || 0) - (tFath + tTashkeel + tTajweed * 0.5)) : ((isReview && initialEvaluation.subject !== 'mutoon') ? reviewScore : undefined),
-      testMaxScore: initialEvaluation.isTest ? initialEvaluation.testMaxScore : ((isReview && initialEvaluation.subject !== 'mutoon') ? 100 : undefined),
+      testFathErrors: initialEvaluation.isTest ? totalTestFath : undefined,
+      testTashkeelErrors: initialEvaluation.isTest ? totalTestTashkeel : undefined,
+      testTajweedErrors: initialEvaluation.isTest ? totalTestTajweed : undefined,
+      testPassageChanges: initialEvaluation.isTest ? totalTestNotMemorized : undefined,
+      testPassagesDetails: initialEvaluation.isTest ? testPassagesDetailsList : undefined,
+      testTotalScore: initialEvaluation.isTest ? currentTestScore : ((isReview && initialEvaluation.subject !== 'mutoon') ? reviewScore : undefined),
+      testMaxScore: initialEvaluation.isTest ? effectiveTestMaxScore : ((isReview && initialEvaluation.subject !== 'mutoon') ? 100 : undefined),
     };
     
     setDraftEvaluation(updated);
@@ -717,46 +1003,130 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
           <div className="space-y-3 animate-in fade-in zoom-in-95 duration-300">
             {initialEvaluation.isTest ? (
                 <div className="space-y-3 bg-indigo-50/40 dark:bg-indigo-900/10 p-3 rounded-2xl border border-indigo-100 dark:border-indigo-800/30">
-                    <label className="text-[11px] font-black text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 uppercase border-b border-indigo-100 dark:border-indigo-800 pb-2">سجل درجات وأخطاء الاختبار</label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {/* الفتح */}
-                        <div className="rounded-xl border-2 border-rose-200 dark:border-rose-800/70 bg-gradient-to-r from-rose-50/90 to-red-50/70 dark:from-rose-950/40 dark:to-red-950/30 overflow-hidden flex items-stretch h-12">
-                            <div className="flex-1 flex items-center justify-between px-2.5">
-                                <span className="text-[10px] font-black bg-rose-600 text-white px-1.5 py-0.5 rounded shadow-xs">-1</span>
-                                <span className="text-[11px] font-black text-rose-950 dark:text-rose-100">أخطاء الفتح</span>
-                            </div>
-                            <div className="px-2 flex items-center justify-center">
-                                <div className="w-12 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-rose-400 dark:border-rose-500 shadow-xs flex items-center justify-center overflow-hidden">
-                                    <input type="number" min="0" value={safeInputNumber(testFath)} onChange={e => setTestFath(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-rose-600 dark:text-rose-400 border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
-                                </div>
-                            </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-800 pb-2">
+                        <label className="text-[11px] font-black text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                            سجل درجات وأخطاء الاختبار (حسب المقاطع)
+                        </label>
+                        <div className="flex items-center gap-1.5 bg-indigo-600 text-white px-2.5 py-1 rounded-xl text-xs font-black shadow-xs">
+                            <span>الدرجة النهائية:</span>
+                            <span>{toArabicDigits(currentTestScore)} / {toArabicDigits(effectiveTestMaxScore)}</span>
+                        </div>
+                    </div>
+
+                    {/* أزرار اختيار المقطع */}
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-gray-500 dark:text-gray-400">
+                            <span>اختر المقطع لتعديل أخطائه ({toArabicDigits(testRequiredPassages)} مقاطع):</span>
+                            <span>درجة كل مقطع: {toArabicDigits(roundTestScore(testPassageMaxScore))}</span>
+                        </div>
+                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                            {Array.from({ length: testRequiredPassages }, (_, i) => {
+                                const pNum = i + 1;
+                                const g = getTestPassageGrade(pNum);
+                                const pScore = roundTestScore(testPassageScoresMap[pNum] ?? testPassageMaxScore);
+                                const isActive = activeTestPassageNumber === pNum;
+                                return (
+                                    <button
+                                        key={pNum}
+                                        type="button"
+                                        onClick={() => setActiveTestPassageNumber(pNum)}
+                                        className={`p-2 rounded-xl border-2 text-center transition-all cursor-pointer ${
+                                            isActive
+                                                ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+                                                : g.notMemorized
+                                                ? 'border-red-200 dark:border-red-800/70 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                                                : 'border-indigo-100 dark:border-indigo-800/60 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:border-indigo-300'
+                                        }`}
+                                    >
+                                        <div className="text-[11px] font-black leading-tight">مقطع {toArabicDigits(pNum)}</div>
+                                        <div className={`text-[10px] font-bold mt-0.5 ${isActive ? 'text-indigo-100' : g.notMemorized ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                                            {g.notMemorized ? 'غير حافظ' : `${toArabicDigits(pScore)} / ${toArabicDigits(roundTestScore(testPassageMaxScore))}`}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* بطاقة تعديل المقطع النشط */}
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-gray-800/80 border border-indigo-200/80 dark:border-indigo-800/60 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-black text-indigo-800 dark:text-indigo-300">
+                                المقطع {toArabicDigits(activeTestPassageNumber)} — الدرجة: {toArabicDigits(activeTestPassageScore)} / {toArabicDigits(roundTestScore(testPassageMaxScore))}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => handleToggleEditPassageNotMemorized(activeTestPassageNumber)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black border transition-all cursor-pointer ${
+                                    activeTestPassageGrade.notMemorized
+                                        ? 'bg-red-600 text-white border-red-600 shadow-xs'
+                                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+                                }`}
+                            >
+                                {activeTestPassageGrade.notMemorized ? '✓ غير حافظ لهذا المقطع (٠)' : 'تحديد كـ غير حافظ (٠)'}
+                            </button>
                         </div>
 
-                        {/* التشكيل */}
-                        <div className="rounded-xl border-2 border-amber-200 dark:border-amber-800/70 bg-gradient-to-r from-amber-50/90 to-orange-50/70 dark:from-amber-950/40 dark:to-orange-950/30 overflow-hidden flex items-stretch h-12">
-                            <div className="flex-1 flex items-center justify-between px-2.5">
-                                <span className="text-[10px] font-black bg-amber-600 text-white px-1.5 py-0.5 rounded shadow-xs">-1</span>
-                                <span className="text-[11px] font-black text-amber-950 dark:text-amber-100">أخطاء التشكيل</span>
+                        {activeTestPassageGrade.notMemorized ? (
+                            <div className="text-center py-2 px-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/60 text-xs font-bold text-red-700 dark:text-red-300">
+                                تم تحديد المقطع {toArabicDigits(activeTestPassageNumber)} كـ«غير حافظ» وخصم كامل درجته ({toArabicDigits(roundTestScore(testPassageMaxScore))}). اضغط الزر أعلاه لإلغاء التحديد وتعديل الأخطاء.
                             </div>
-                            <div className="px-2 flex items-center justify-center">
-                                <div className="w-12 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-amber-400 dark:border-amber-500 shadow-xs flex items-center justify-center overflow-hidden">
-                                    <input type="number" min="0" value={safeInputNumber(testTashkeel)} onChange={e => setTestTashkeel(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-amber-600 dark:text-amber-400 border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                {/* الفتح */}
+                                <div className="rounded-xl border-2 border-rose-200 dark:border-rose-800/70 bg-gradient-to-r from-rose-50/90 to-red-50/70 dark:from-rose-950/40 dark:to-red-950/30 overflow-hidden flex items-stretch h-12">
+                                    <div className="flex-1 flex items-center justify-between px-2.5">
+                                        <span className="text-[10px] font-black bg-rose-600 text-white px-1.5 py-0.5 rounded shadow-xs">-{toArabicDigits(fathDeduction)}</span>
+                                        <span className="text-[11px] font-black text-rose-950 dark:text-rose-100">أخطاء الفتح</span>
+                                    </div>
+                                    <div className="px-1.5 flex items-center gap-1">
+                                        <button type="button" onClick={() => setActiveTestFath(prev => Math.max(0, prev - 1))} disabled={(activeTestPassageGrade.fath || 0) <= 0} className="w-6 h-6 rounded-full bg-white dark:bg-gray-900 border border-rose-300 text-rose-600 font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">-</button>
+                                        <div className="w-10 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-rose-400 dark:border-rose-500 shadow-xs flex items-center justify-center overflow-hidden">
+                                            <input type="number" min="0" value={safeInputNumber(activeTestPassageGrade.fath || 0)} onChange={e => setActiveTestFath(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-rose-600 dark:text-rose-400 border-0 outline-none p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                        </div>
+                                        <button type="button" onClick={() => setActiveTestFath(prev => prev + 1)} disabled={activeTestPassageExhausted} className="w-6 h-6 rounded-full bg-rose-600 text-white font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">+</button>
+                                    </div>
                                 </div>
-                            </div>
-                        </div>
 
-                        {/* التجويد */}
-                        <div className="rounded-xl border-2 border-teal-200 dark:border-teal-800/70 bg-gradient-to-r from-teal-50/90 to-emerald-50/70 dark:from-teal-950/40 dark:to-emerald-950/30 overflow-hidden flex items-stretch h-12">
-                            <div className="flex-1 flex items-center justify-between px-2.5">
-                                <span className="text-[10px] font-black bg-teal-600 text-white px-1.5 py-0.5 rounded shadow-xs">-0.5</span>
-                                <span className="text-[11px] font-black text-teal-950 dark:text-teal-100">أخطاء التجويد</span>
-                            </div>
-                            <div className="px-2 flex items-center justify-center">
-                                <div className="w-12 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-teal-400 dark:border-teal-500 shadow-xs flex items-center justify-center overflow-hidden">
-                                    <input type="number" min="0" value={safeInputNumber(testTajweed)} onChange={e => setTestTajweed(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-teal-600 dark:text-teal-400 border-0 border-none outline-none focus:outline-none focus:ring-0 focus:border-0 shadow-none ring-0 p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                {/* التشكيل */}
+                                <div className="rounded-xl border-2 border-amber-200 dark:border-amber-800/70 bg-gradient-to-r from-amber-50/90 to-orange-50/70 dark:from-amber-950/40 dark:to-orange-950/30 overflow-hidden flex items-stretch h-12">
+                                    <div className="flex-1 flex items-center justify-between px-2.5">
+                                        <span className="text-[10px] font-black bg-amber-600 text-white px-1.5 py-0.5 rounded shadow-xs">-{toArabicDigits(tashkeelDeduction)}</span>
+                                        <span className="text-[11px] font-black text-amber-950 dark:text-amber-100">أخطاء التشكيل</span>
+                                    </div>
+                                    <div className="px-1.5 flex items-center gap-1">
+                                        <button type="button" onClick={() => setActiveTestTashkeel(prev => Math.max(0, prev - 1))} disabled={(activeTestPassageGrade.tashkeel || 0) <= 0} className="w-6 h-6 rounded-full bg-white dark:bg-gray-900 border border-amber-300 text-amber-600 font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">-</button>
+                                        <div className="w-10 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-amber-400 dark:border-amber-500 shadow-xs flex items-center justify-center overflow-hidden">
+                                            <input type="number" min="0" value={safeInputNumber(activeTestPassageGrade.tashkeel || 0)} onChange={e => setActiveTestTashkeel(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-amber-600 dark:text-amber-400 border-0 outline-none p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                        </div>
+                                        <button type="button" onClick={() => setActiveTestTashkeel(prev => prev + 1)} disabled={activeTestPassageExhausted} className="w-6 h-6 rounded-full bg-amber-600 text-white font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">+</button>
+                                    </div>
+                                </div>
+
+                                {/* التجويد */}
+                                <div className="rounded-xl border-2 border-teal-200 dark:border-teal-800/70 bg-gradient-to-r from-teal-50/90 to-emerald-50/70 dark:from-teal-950/40 dark:to-emerald-950/30 overflow-hidden flex items-stretch h-12">
+                                    <div className="flex-1 flex items-center justify-between px-2.5">
+                                        <span className="text-[10px] font-black bg-teal-600 text-white px-1.5 py-0.5 rounded shadow-xs">-{toArabicDigits(tajweedDeduction)}</span>
+                                        <span className="text-[11px] font-black text-teal-950 dark:text-teal-100">أخطاء التجويد</span>
+                                    </div>
+                                    <div className="px-1.5 flex items-center gap-1">
+                                        <button type="button" onClick={() => setActiveTestTajweed(prev => Math.max(0, prev - 1))} disabled={(activeTestPassageGrade.tajweed || 0) <= 0} className="w-6 h-6 rounded-full bg-white dark:bg-gray-900 border border-teal-300 text-teal-600 font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">-</button>
+                                        <div className="w-10 h-8 rounded-full bg-white dark:bg-gray-900 border-2 border-teal-400 dark:border-teal-500 shadow-xs flex items-center justify-center overflow-hidden">
+                                            <input type="number" min="0" value={safeInputNumber(activeTestPassageGrade.tajweed || 0)} onChange={e => setActiveTestTajweed(Math.max(0, parseSafeNumber(e.target.value)))} onFocus={e => e.target.select()} className="w-full h-full text-center text-sm font-black bg-transparent text-teal-600 dark:text-teal-400 border-0 outline-none p-0 m-0 rounded-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                        </div>
+                                        <button type="button" onClick={() => setActiveTestTajweed(prev => prev + 1)} disabled={activeTestPassageExhausted} className="w-6 h-6 rounded-full bg-teal-600 text-white font-black text-xs flex items-center justify-center disabled:opacity-40 cursor-pointer">+</button>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        )}
+                    </div>
+
+                    {/* ملخص إجمالي الأخطاء لكل المقاطع */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/70 dark:bg-gray-800/50 border border-indigo-100 dark:border-indigo-800/40 text-[11px] font-bold text-gray-600 dark:text-gray-300">
+                        <span>الإجمالي: فتح <strong className="text-rose-600 dark:text-rose-400">{toArabicDigits(totalTestFath)}</strong></span>
+                        <span>تشكيل <strong className="text-amber-600 dark:text-amber-400">{toArabicDigits(totalTestTashkeel)}</strong></span>
+                        <span>تجويد <strong className="text-teal-600 dark:text-teal-400">{toArabicDigits(totalTestTajweed)}</strong></span>
+                        <span>غير حافظ <strong className="text-red-600 dark:text-red-400">{toArabicDigits(totalTestNotMemorized)}</strong></span>
                     </div>
                 </div>
             ) : (
@@ -1701,10 +2071,23 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
             )}
             {draftEvaluation?.isTest && (
                 <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-600 space-y-2 text-sm">
-                    <p className="flex justify-between font-bold text-indigo-700 dark:text-indigo-400 text-base"><strong>نتيجة الاختبار:</strong> <span>{draftEvaluation.testTotalScore} / {draftEvaluation.testMaxScore}</span></p>
-                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء الفتح:</strong> <span>{draftEvaluation.testFathErrors}</span></p>
-                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء التشكيل:</strong> <span>{draftEvaluation.testTashkeelErrors}</span></p>
-                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء التجويد:</strong> <span>{draftEvaluation.testTajweedErrors}</span></p>
+                    <p className="flex justify-between font-bold text-indigo-700 dark:text-indigo-400 text-base"><strong>نتيجة الاختبار:</strong> <span>{toArabicDigits(draftEvaluation.testTotalScore ?? 0)} / {toArabicDigits(draftEvaluation.testMaxScore ?? 0)}</span></p>
+                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء الفتح:</strong> <span>{toArabicDigits(draftEvaluation.testFathErrors ?? 0)}</span></p>
+                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء التشكيل:</strong> <span>{toArabicDigits(draftEvaluation.testTashkeelErrors ?? 0)}</span></p>
+                    <p className="flex justify-between text-gray-600 dark:text-gray-400"><strong>أخطاء التجويد:</strong> <span>{toArabicDigits(draftEvaluation.testTajweedErrors ?? 0)}</span></p>
+                    <p className="flex justify-between text-red-600 dark:text-red-400"><strong>مقاطع غير حافظ:</strong> <span>{toArabicDigits(draftEvaluation.testPassageChanges ?? 0)}</span></p>
+                    {Array.isArray(draftEvaluation.testPassagesDetails) && draftEvaluation.testPassagesDetails.length > 0 && (
+                      <div className="pt-2 border-t border-gray-200/70 dark:border-gray-700 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {draftEvaluation.testPassagesDetails.map((p) => (
+                          <div key={p.passageNumber} className="px-2 py-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] flex items-center justify-between gap-1">
+                            <span className="font-bold text-gray-700 dark:text-gray-300">مقطع {toArabicDigits(p.passageNumber)}</span>
+                            <span className={`font-black ${p.notMemorized ? 'text-red-600 dark:text-red-400' : 'text-indigo-700 dark:text-indigo-300'}`}>
+                              {p.notMemorized ? 'غير حافظ' : `${toArabicDigits(p.score ?? 0)}/${toArabicDigits(p.maxScore ?? 0)}`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                 </div>
             )}
             {draftEvaluation?.notes && <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600"><p><strong>ملاحظات:</strong></p><p className="text-xs italic text-gray-600 dark:text-gray-400 mt-1">{draftEvaluation.notes}</p></div>}
@@ -1719,12 +2102,12 @@ const EvaluationEditForm: React.FC<EvaluationEditFormProps> = ({
         previousWeekPages={studentQuranHistory.prevWeekFullPages}
         previousWeekPartialPages={studentQuranHistory.prevWeekPartialPages}
         studentName={student?.name}
-        evalFath={initialEvaluation.isTest ? (Number(testFath) || 0) : (Number(evalFath) || 0)}
-        setEvalFath={initialEvaluation.isTest ? setTestFath : setEvalFath}
-        evalTashkeel={initialEvaluation.isTest ? (Number(testTashkeel) || 0) : (Number(evalTashkeel) || 0)}
-        setEvalTashkeel={initialEvaluation.isTest ? setTestTashkeel : setEvalTashkeel}
-        evalTajweed={initialEvaluation.isTest ? (Number(testTajweed) || 0) : (Number(evalTajweed) || 0)}
-        setEvalTajweed={initialEvaluation.isTest ? setTestTajweed : setEvalTajweed}
+        evalFath={initialEvaluation.isTest ? (activeTestPassageGrade.fath || 0) : (Number(evalFath) || 0)}
+        setEvalFath={initialEvaluation.isTest ? setActiveTestFath : setEvalFath}
+        evalTashkeel={initialEvaluation.isTest ? (activeTestPassageGrade.tashkeel || 0) : (Number(evalTashkeel) || 0)}
+        setEvalTashkeel={initialEvaluation.isTest ? setActiveTestTashkeel : setEvalTashkeel}
+        evalTajweed={initialEvaluation.isTest ? (activeTestPassageGrade.tajweed || 0) : (Number(evalTajweed) || 0)}
+        setEvalTajweed={initialEvaluation.isTest ? setActiveTestTajweed : setEvalTajweed}
       />
       {pendingMatnsAlert && (
           <Modal title="تنبيه: استكمال المتون" onClose={() => setPendingMatnsAlert(null)} hideDefaultCloseButton={true}>
